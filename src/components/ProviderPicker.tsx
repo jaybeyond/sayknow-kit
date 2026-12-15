@@ -89,128 +89,132 @@ export function ProviderPicker({
   }, [status, provider, baseURL, onAutoReachable])
 
   return (
-    <div className="space-y-2">
-      <Label className="text-[11px]">{t("provider.label")}</Label>
-      <div className={cn("grid gap-1.5", compact ? "grid-cols-1" : "grid-cols-1")}>
-        {PROVIDER_ORDER.map((id) => {
-          const active = provider === id
-          const showStatus = active && id === "custom"
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => pick(id)}
-              className={cn(
-                "flex items-start gap-2 rounded-md border px-2.5 py-2 text-left text-xs transition",
-                active
-                  ? "border-primary/70 bg-primary/[0.06]"
-                  : "border-border hover:border-border/80 hover:bg-accent/20",
-              )}
-            >
-              <div
-                className={cn(
-                  "mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border",
-                  active
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border",
-                )}
-              >
-                {active && <Check className="h-2.5 w-2.5" />}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <div className="text-[12px] font-medium leading-tight">
-                    {t(`provider.preset.${id}`)}
-                  </div>
-                  {showStatus && (
-                    <StatusBadge status={status} uiLocale={uiLocale} />
-                  )}
-                </div>
-                <div className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-muted-foreground">
-                  {t(`provider.${id}.body`)}
-                </div>
-              </div>
-            </button>
-          )
-        })}
-      </div>
-
-      {provider === "zai" && (
-        <div
-          role="radiogroup"
-          aria-label={t("provider.zai.plan.label")}
-          className="grid grid-cols-2 gap-1 rounded-md bg-muted/50 p-0.5"
-        >
-          {ZAI_PLANS.map((plan) => {
-            const selected = baseURL === plan.base
+    <div className={compact ? "space-y-3" : "space-y-5"}>
+      <section className="space-y-1.5">
+        <Label className="px-3 text-[11px] font-medium text-muted-foreground">{t("provider.label")}</Label>
+        <div className="glass-group">
+          {PROVIDER_ORDER.map((id) => {
+            const active = provider === id
+            const showStatus = active && id === "custom"
             return (
               <button
-                key={plan.base}
+                key={id}
                 type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => onChange({ provider, baseURL: plan.base })}
-                className={cn(
-                  "rounded px-2 py-1 text-[11px] transition-colors duration-150 active:scale-[0.98]",
-                  selected
-                    ? "bg-background font-medium text-foreground shadow-sm dark:bg-white/[0.12] dark:shadow-none"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+                aria-pressed={active}
+                onClick={() => pick(id)}
+                className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [@media(hover:hover)]:hover:bg-accent/50"
               >
-                {t(plan.label)}
+                <span
+                  aria-hidden
+                  className={cn(
+                    "mt-px flex size-4 shrink-0 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150",
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-foreground/25",
+                  )}
+                >
+                  {active && <Check className="size-2.5" strokeWidth={3} />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-medium leading-snug">
+                      {t(`provider.preset.${id}`)}
+                    </span>
+                    {showStatus && (
+                      <StatusBadge status={status} uiLocale={uiLocale} />
+                    )}
+                  </span>
+                  <span className="mt-0.5 line-clamp-2 block text-[12px] leading-snug text-muted-foreground">
+                    {t(`provider.${id}.body`)}
+                  </span>
+                </span>
               </button>
             )
           })}
-        </div>
-      )}
 
-      <div>
-        <Label className="text-[10px] text-muted-foreground">
-          {t("provider.baseURL")}
-        </Label>
-        <Input
-          value={baseURL}
-          onChange={(e) =>
-            onChange({ provider, baseURL: e.target.value })
-          }
-          readOnly={provider !== "custom"}
-          placeholder={
-            provider === "custom" || !activePreset
-              ? "https://your-endpoint/v1"
-              : activePreset.baseURL
-          }
-          className={cn(
-            "mt-1 h-8 text-[11px] font-mono",
-            provider !== "custom" && "text-muted-foreground",
+          {provider === "zai" && (
+            <div className="px-3 py-2.5">
+              <div
+                role="radiogroup"
+                aria-label={t("provider.zai.plan.label")}
+                className="grid h-7 grid-cols-2 gap-0.5 rounded-full bg-foreground/[0.06] p-0.5 dark:bg-white/[0.06]"
+              >
+                {ZAI_PLANS.map((plan) => {
+                  const selected = baseURL === plan.base
+                  return (
+                    <button
+                      key={plan.base}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => onChange({ provider, baseURL: plan.base })}
+                      className={cn(
+                        "relative h-6 rounded-full px-2 text-[12px] font-medium whitespace-nowrap transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100",
+                        selected
+                          ? "glass-raised text-foreground"
+                          : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
+                      )}
+                    >
+                      {t(plan.label)}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
           )}
-        />
-      </div>
 
-      <div className="space-y-1.5">
-        <Label className="text-[10px] text-muted-foreground">
+          <div className="px-3 py-2.5">
+            <Label htmlFor="provider-base-url" className="text-[12px] font-normal text-muted-foreground">
+              {t("provider.baseURL")}
+            </Label>
+            <Input
+              id="provider-base-url"
+              value={baseURL}
+              onChange={(e) =>
+                onChange({ provider, baseURL: e.target.value })
+              }
+              readOnly={provider !== "custom"}
+              placeholder={
+                provider === "custom" || !activePreset
+                  ? "https://your-endpoint/v1"
+                  : activePreset.baseURL
+              }
+              className={cn(
+                "mt-1.5 font-mono text-[12px]",
+                provider !== "custom" && "text-muted-foreground",
+              )}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-1.5">
+        <Label className="px-3 text-[11px] font-medium text-muted-foreground">
           {t("provider.oauth.label")}
         </Label>
-        {OAUTH_PROVIDER_IDS.map((id) => (
-          <OAuthProviderCard
-            key={id}
-            provider={id}
-            active={parseOAuthProvider(provider) === id}
-            uiLocale={uiLocale}
-            // OAuth providers carry no endpoint of their own; the base URL
-            // stays whatever the key-based provider had, unused.
-            onSelect={() => {
-              // Carry the model over too. Leaving the previous provider's id
-              // in place is what sent an OpenRouter model name to Anthropic.
-              onChange({
-                provider: oauthProviderRef(id),
-                baseURL,
-                model: defaultOAuthModel(id),
-              })
-            }}
-            onAuthChanged={() => onAuthChanged?.()}
-          />
-        ))}
-      </div>
+        <div className="glass-group">
+          {OAUTH_PROVIDER_IDS.map((id) => (
+            <OAuthProviderCard
+              key={id}
+              provider={id}
+              active={parseOAuthProvider(provider) === id}
+              uiLocale={uiLocale}
+              // OAuth providers carry no endpoint of their own; the base URL
+              // stays whatever the key-based provider had, unused.
+              onSelect={() => {
+                // Carry the model over too. Leaving the previous provider's id
+                // in place is what sent an OpenRouter model name to Anthropic.
+                onChange({
+                  provider: oauthProviderRef(id),
+                  baseURL,
+                  model: defaultOAuthModel(id),
+                })
+              }}
+              onAuthChanged={() => onAuthChanged?.()}
+            />
+          ))}
+        </div>
+      </section>
     </div>
   )
 }
@@ -249,11 +253,11 @@ function StatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-medium",
+        "inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium",
         v.color,
       )}
     >
-      {status === "checking" && <Loader2 className="h-2 w-2 animate-spin" />}
+      {status === "checking" && <Loader2 className="size-2.5 animate-spin" />}
       {v.label}
     </span>
   )

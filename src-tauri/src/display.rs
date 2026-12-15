@@ -27,8 +27,6 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::PathBuf;
 use std::sync::{mpsc, OnceLock};
-#[cfg(target_os = "macos")]
-use tauri::Manager as _;
 
 const VCP_LUMINANCE: u8 = 0x10;
 const VCP_CONTRAST: u8 = 0x12;
@@ -2727,11 +2725,9 @@ pub fn set_builtin_backlight(app: tauri::AppHandle, value: i64) -> Result<u8, St
         brightness_tap::seed_sixteenths(actual as f64 / 100.0);
         crate::accessibility_backlight::publish_level(actual);
         // Opening Control Center steals focus and hides our popover. Put the
-        // user back where the drag started after the local UI transaction.
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
+        // user back where the drag started after the local UI transaction —
+        // under the tray, not wherever AppKit left the hidden window.
+        crate::restore_popover(&app);
         Ok(actual)
     }
     #[cfg(not(target_os = "macos"))]

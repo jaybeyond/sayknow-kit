@@ -3,58 +3,94 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* ─── Glass ───
+   The popover is a pane of frosted glass: macOS blurs the desktop behind the
+   window (windowEffects / NSVisualEffectView, composited by the window server,
+   so it costs the WebView nothing), the shell lays a tint and two brand-lit
+   gradients over it, and every surface inside is a lighter or darker sheet of
+   the same glass rather than an opaque card. Surfaces are therefore
+   translucent tokens; --glass-base is the one opaque colour, used only for the
+   shell tint at the user's chosen opacity. */
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
+  --glass-base: #ffffff;
+  /* How much of the chosen tint a theme lays down. Dark glass at the light
+     tint is a solid slab: the blur behind it never shows. */
+  --glass-tint-scale: 1;
+  /* The accent (brand orange unless a point colour is chosen), and a cool
+     counter-light so the gradient reads as light falling across glass. */
+  --glass-glow-warm: color-mix(in oklab, var(--primary) 26%, transparent);
+  --glass-glow-cool: rgb(64 140 255 / 0.2);
+  /* The lit top edge and the rim of every glass sheet. */
+  --glass-highlight: rgb(255 255 255 / 0.75);
+  --glass-rim: rgb(255 255 255 / 0.6);
+  --glass-shade: 0 1px 2px rgb(0 0 0 / 0.05), 0 4px 14px -6px rgb(0 0 0 / 0.12);
+  /* Floating layers (menus, dialogs, toasts) sit over busy content, so they
+     are denser and blur what is under them. */
+  --glass-float: rgb(252 252 254 / 0.78);
+
+  --background: rgb(255 255 255 / 0.55);
   --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
+  --card: rgb(255 255 255 / 0.5);
   --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
+  --popover: var(--glass-float);
   --popover-foreground: oklch(0.145 0 0);
   /* Brand accent, from the octopus icon: selection, progress, the primary
      action. Neutrals stay grey so the accent keeps meaning something. */
   --primary: #e2601a;
   --primary-foreground: #ffffff;
-  --secondary: oklch(0.97 0 0);
+  --secondary: rgb(255 255 255 / 0.45);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
+  --muted: rgb(255 255 255 / 0.42);
+  /* A step darker than before: grey text now sits on glass over an unknown
+     desktop, not on white. */
+  --muted-foreground: oklch(0.5 0 0);
+  --accent: rgb(255 255 255 / 0.62);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
+  --border: rgb(0 0 0 / 0.08);
+  --input: rgb(0 0 0 / 0.1);
   /* Focus stays neutral: an orange outline on every field read as an error
      or a selection. The accent is for what is chosen or about to happen. */
   --ring: oklch(0.708 0 0);
 }
 
-/* A lifted, slightly warm dark (macOS's own panel greys) instead of near
-   black, so the popover reads as a surface with layers on it. */
+/* A lifted, slightly warm dark (macOS's own panel greys) as the tint, so the
+   popover reads as smoked glass with layers on it, not a hole. */
 .dark {
-  --background: #1c1c1e;
+  --glass-base: #1c1c1e;
+  --glass-tint-scale: 0.6;
+  --glass-glow-warm: color-mix(in oklab, var(--primary) 24%, transparent);
+  --glass-glow-cool: rgb(64 140 255 / 0.2);
+  --glass-highlight: rgb(255 255 255 / 0.1);
+  --glass-rim: rgb(255 255 255 / 0.1);
+  --glass-shade: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px -8px rgb(0 0 0 / 0.5);
+  --glass-float: rgb(40 40 44 / 0.8);
+
+  --background: rgb(255 255 255 / 0.08);
   --foreground: #f4f4f5;
-  --card: #242426;
+  --card: rgb(255 255 255 / 0.06);
   --card-foreground: #f4f4f5;
-  --popover: #242426;
   --popover-foreground: #f4f4f5;
   /* Same orange as light mode, with white on it: the brighter #f06d23 left
      white text too faint, and dark text on orange read as muddy. */
   --primary: #e2601a;
   --primary-foreground: #ffffff;
-  --secondary: #2c2c2e;
+  --secondary: rgb(255 255 255 / 0.07);
   --secondary-foreground: #f4f4f5;
-  --muted: #2c2c2e;
-  --muted-foreground: #a1a1aa;
-  --accent: #2c2c2e;
+  --muted: rgb(255 255 255 / 0.07);
+  --muted-foreground: #a8a8b0;
+  --accent: rgb(255 255 255 / 0.12);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
+  --border: rgb(255 255 255 / 0.1);
+  --input: rgb(255 255 255 / 0.14);
   --ring: oklch(0.556 0 0);
 }
 
 @theme inline {
+  /* Every bare `transition-*` utility gets the app curve. */
+  --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -67,6 +103,7 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-text: var(--primary-text);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -97,12 +134,276 @@
   input {
     caret-color: var(--primary);
   }
-  /* Settings window is a standard decorated window — give it a solid bg. */
-  html.settings-window,
-  html.settings-window body,
-  html.settings-window #root {
-    @apply bg-background;
+  /* The settings window is decorated and large, and is read for minutes at a
+     time: the same glass ground, with a denser tint than the popover's. */
+  html.settings-window {
+    --glass-tint: 86%;
   }
+  html.settings-window body {
+    @apply glass-ground;
+  }
+}
+
+/* ─── Glass surfaces ───
+   glass-ground: the pane itself (tint + light). glass-sheet: a card or well
+   on it. glass-raised: the one lit thing in a group (the active tab), a
+   clear drop of glass rather than a white chip.
+   Floating layers get their own rule below. */
+:root {
+  --glass-tint: 72%;
+  --glass-raised: rgb(255 255 255 / 0.2);
+  --drop-sheen: rgb(255 255 255 / 0.6);
+  --drop-rim: rgb(255 255 255 / 0.95);
+  --drop-band: rgb(10 20 30 / 0.1);
+  --drop-fringe: 0.55;
+  --glass-edge: rgb(0 0 0 / 0.1);
+}
+.dark {
+  --glass-raised: rgb(255 255 255 / 0.05);
+  --drop-sheen: rgb(255 255 255 / 0.16);
+  --drop-rim: rgb(255 255 255 / 0.4);
+  --drop-band: rgb(0 0 0 / 0.3);
+  --drop-fringe: 0.4;
+  --glass-edge: rgb(255 255 255 / 0.14);
+}
+/* A row that scrolls sideways when it must, without a bar under it. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+@utility glass-ground {
+  background-color: color-mix(
+    in oklab,
+    var(--glass-base) calc(var(--glass-tint) * var(--glass-tint-scale)),
+    transparent
+  );
+  background-image:
+    radial-gradient(120% 85% at 0% 0%, var(--glass-glow-warm), transparent 58%),
+    radial-gradient(110% 90% at 100% 100%, var(--glass-glow-cool), transparent 62%);
+}
+/* The window's own edge: a hairline to separate it from the desktop, and the
+   row inside it lit. Drawn on a layer over the content, so a full-width bar
+   never paints over it, and inset, so the transparent window never clips it. */
+@utility glass-window {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 70;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow:
+      inset 0 0 0 1px var(--glass-edge),
+      inset 0 2px 0 0 var(--glass-highlight);
+  }
+}
+@utility glass-sheet {
+  background-color: var(--card);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shade);
+}
+/* Apple's inset-grouped list: one sheet, rows inside it transparent and parted
+   by hairlines inset to the text column. Rows never get their own sheet: a
+   light translucent layer on another only muddies the glass. */
+@utility glass-group {
+  background-color: var(--card);
+  border: 1px solid var(--glass-rim);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shade);
+  border-radius: 12px;
+  overflow: hidden;
+  & > :where(* + *) {
+    background-image: linear-gradient(var(--border), var(--border));
+    background-size: calc(100% - 12px) 1px;
+    background-position: 12px 0;
+    background-repeat: no-repeat;
+  }
+  /* overflow clips the sheet's corners, so a full-bleed row's focus ring is
+     drawn inside its box instead of being cut off. */
+  & :where(:focus-visible) {
+    outline-offset: -2px;
+  }
+}
+/* After the Glass Lens on designbookmark.com/motion#db-glass-lens: almost no
+   body, so the pane's colour shows through it, made a little richer; a window
+   reflection across the top, a small light caught at the bottom, a bright thin
+   rim, the edge of thick glass a shade darker, and a faint colour fringe. */
+@utility glass-raised {
+  background-color: var(--glass-raised);
+  background-image:
+    linear-gradient(180deg, var(--drop-sheen), transparent 55%),
+    radial-gradient(45% 60% at 72% 110%, var(--drop-sheen), transparent 70%);
+  box-shadow:
+    inset 0 1px 0.5px var(--drop-rim),
+    inset 0 -0.5px 0.5px var(--drop-rim),
+    inset 0 -5px 8px -5px var(--drop-band),
+    inset 0 0 0 0.5px color-mix(in oklab, var(--drop-rim) 45%, transparent),
+    0 0 0 0.5px var(--glass-edge),
+    0 2px 6px -2px rgb(0 0 0 / 0.14);
+  backdrop-filter: blur(2px) saturate(1.7) brightness(1.04);
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    background: conic-gradient(
+      from 200deg,
+      transparent,
+      rgb(255 120 90 / 0.5),
+      transparent 20%,
+      transparent 45%,
+      rgb(90 150 255 / 0.55) 60%,
+      transparent 75%
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    opacity: var(--drop-fringe);
+    mix-blend-mode: screen;
+    pointer-events: none;
+  }
+}
+/* The accent as text: the translation and its language label. Dark lifts it
+   to a readable lightness without changing its hue. */
+:root {
+  --primary-text: var(--primary);
+}
+.dark {
+  --primary-text: oklch(from var(--primary) max(l, 0.78) c h);
+}
+/* ─── Point colour ───
+   Settings → Point colour. One choice sets the app's accent and the light in
+   the glass: the warm glow is the accent itself, the cool one its counter-light.
+   No attribute is the brand orange above. The native look below keeps the
+   system accent, so these sit before it and lose to it. */
+html[data-tone="ocean"] {
+  --primary: #1f7ae0;
+  --glass-glow-cool: rgb(40 200 190 / 0.2);
+}
+html[data-tone="forest"] {
+  --primary: #2f9e5b;
+  --glass-glow-cool: rgb(230 170 40 / 0.18);
+}
+html[data-tone="rose"] {
+  --primary: #e0446a;
+  --glass-glow-cool: rgb(250 150 60 / 0.2);
+}
+html[data-tone="graphite"] {
+  --primary: #2c2c2e;
+  --glass-glow-warm: transparent;
+  --glass-glow-cool: transparent;
+}
+html[data-tone="graphite"].dark {
+  --primary: #f2f2f7;
+  --primary-foreground: #1c1c1e;
+}
+/* --tone-custom is set inline from the colour picker. The counter-light is the
+   same colour turned 150° round the wheel. */
+html[data-tone="custom"] {
+  --primary: var(--tone-custom);
+  /* White text on dark picks, near-black on light ones (yellow, mint, sky).
+     L 0.6 is where both reach about 4:1. */
+  --primary-foreground: oklch(from var(--tone-custom) clamp(0.2, (0.6 - l) * 1000, 1) 0 0);
+  --glass-glow-cool: oklch(from var(--tone-custom) 0.72 0.14 calc(h + 150) / 0.2);
+}
+/* ─── macOS native look ───
+   Settings → Style → macOS. The panel the system draws for its own menu bar
+   items (Wi-Fi, Bluetooth): the window material with nothing laid over it, cards
+   as a faint grey of the text colour, no rims or gradient light, and the accent
+   the user picked in System Settings. In the macOS app the tint is dropped too
+   (material-only); elsewhere there is no blur under the window, so it stays. */
+html.surface-native {
+  --radius: 0.5rem;
+  --glass-glow-warm: transparent;
+  --glass-glow-cool: transparent;
+  --glass-highlight: transparent;
+  --glass-rim: transparent;
+  --glass-shade: 0 0 #0000;
+  --glass-edge: rgb(0 0 0 / 0.08);
+  --glass-raised: #ffffff;
+  --glass-float: rgb(246 246 246 / 0.86);
+  /* The selected tab is a plain chip here, not a drop of glass. */
+  --drop-sheen: transparent;
+  --drop-rim: transparent;
+  --drop-band: transparent;
+  --drop-fringe: 0;
+  --background: rgb(0 0 0 / 0.02);
+  --card: rgb(0 0 0 / 0.035);
+  --secondary: rgb(0 0 0 / 0.035);
+  --muted: rgb(0 0 0 / 0.035);
+  --accent: rgb(0 0 0 / 0.06);
+  --border: rgb(0 0 0 / 0.1);
+  --input: rgb(0 0 0 / 0.1);
+  --primary: #007aff;
+  /* The system accent is always a saturated mid tone; a hidden tone's
+     foreground (graphite dark, a light custom pick) must not leak onto it. */
+  --primary-foreground: #ffffff;
+}
+html.surface-native.dark {
+  --glass-edge: rgb(255 255 255 / 0.12);
+  --glass-raised: rgb(255 255 255 / 0.18);
+  --glass-float: rgb(40 40 42 / 0.86);
+  --background: rgb(255 255 255 / 0.05);
+  --card: rgb(255 255 255 / 0.06);
+  --secondary: rgb(255 255 255 / 0.06);
+  --muted: rgb(255 255 255 / 0.06);
+  --accent: rgb(255 255 255 / 0.1);
+  --border: rgb(255 255 255 / 0.1);
+  --input: rgb(255 255 255 / 0.14);
+  --primary: #0a84ff;
+  --primary-foreground: #ffffff;
+}
+/* WebKit's name for the accent colour chosen in System Settings. */
+@supports (color: -apple-system-control-accent) {
+  html.surface-native,
+  html.surface-native.dark {
+    --primary: -apple-system-control-accent;
+  }
+}
+/* The bare window material turns grey over a dark desktop. The system's own
+   light menus lay a white wash over it, and its dark ones a little black, so
+   material-only does the same at fixed strengths instead of the user's tint.
+   The settings window reads like a System Settings pane: nearly solid. */
+html.material-only {
+  --glass-base: #ffffff;
+  --glass-tint: 86%;
+  --glass-tint-scale: 1;
+}
+html.material-only.dark {
+  --glass-base: #1e1e20;
+  --glass-tint: 40%;
+}
+html.material-only.settings-window {
+  --glass-tint: 94%;
+}
+html.material-only.dark.settings-window {
+  --glass-tint: 70%;
+}
+
+/* Menus, selects, popovers, dialogs and toasts float over content that is
+   itself glass, so they blur what is under them. They are small and only
+   exist while open, so the filter costs nothing at rest. */
+[data-slot="popover-content"],
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"],
+[data-slot="select-content"],
+[data-slot="dialog-content"],
+[data-sonner-toast] {
+  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  backdrop-filter: blur(24px) saturate(1.8);
+  border-color: var(--glass-rim);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 0 0 0.5px var(--glass-edge),
+    0 14px 36px -10px rgb(0 0 0 / 0.3);
+}
+/* The dialog is drawn with bg-background, a light sheet; a modal needs the
+   dense float glass to stay readable over the panel. */
+[data-slot="dialog-content"] {
+  background-color: var(--glass-float);
 }
 
 @keyframes sayknow-popover-in {
@@ -543,5 +844,73 @@
   [data-slot="select-content"][data-state="closed"],
   [data-slot="dialog-content"][data-state="closed"] {
     animation-name: t-fade-out !important;
+  }
+}
+
+/* Settings → Point colour: the native colour input drawn as a plain swatch. */
+.tone-picker {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.tone-picker::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.tone-picker::-webkit-color-swatch {
+  border: 0;
+  border-radius: 9999px;
+}
+.tone-picker::-moz-color-swatch {
+  border: 0;
+  border-radius: 9999px;
+}
+
+/* keep-all keeps Korean words whole, but in Japanese and Chinese it removes
+   every break between kana and hanzi. The document's lang comes from the UI
+   locale (useDocumentLang). */
+.break-keep:lang(ja),
+.break-keep:lang(zh) {
+  word-break: normal;
+}
+
+/* Reduce transparency: glass turns nearly solid, and floating layers fully
+   so, as System Settings → Accessibility → Display asks. */
+@media (prefers-reduced-transparency: reduce) {
+  /* !important: this must beat the native and material-only tints and the
+     shell's inline --glass-tint from the opacity slider. */
+  :root,
+  .glass-window {
+    --glass-tint: 97% !important;
+    --glass-tint-scale: 1 !important;
+    --glass-float: rgb(250 250 252) !important;
+  }
+  .dark,
+  .dark .glass-window {
+    --glass-float: rgb(38 38 42) !important;
+  }
+  [data-slot="popover-content"],
+  [data-slot="dropdown-menu-content"],
+  [data-slot="dropdown-menu-sub-content"],
+  [data-slot="select-content"],
+  [data-slot="dialog-content"],
+  [data-sonner-toast] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* Increase contrast: hairlines and quiet text step up a tone. */
+@media (prefers-contrast: more) {
+  :root {
+    --border: rgb(0 0 0 / 0.22);
+    --input: rgb(0 0 0 / 0.3);
+    --muted-foreground: oklch(0.4 0 0);
+    --glass-edge: rgb(0 0 0 / 0.3);
+  }
+  .dark {
+    --border: rgb(255 255 255 / 0.28);
+    --input: rgb(255 255 255 / 0.32);
+    --muted-foreground: #d0d0d6;
+    --glass-edge: rgb(255 255 255 / 0.35);
   }
 }

@@ -23,15 +23,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { SearchField } from "@/components/SearchField"
-import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
 import { useClipboardHistory } from "@/hooks/useClipboardHistory"
+import { useSlidingPill } from "@/hooks/useSlidingPill"
 import type { Settings } from "@/hooks/useSettings"
 import { useT } from "@/i18n"
 import { isMemo } from "@/lib/clipboard-history"
 import { formatCombo, shortcut } from "@/lib/shortcuts"
 import { useShortcuts } from "@/hooks/useShortcuts"
 import { timeAgo } from "@/lib/history"
+import { UNSPACED } from "@/lib/text-diff"
 import { cn } from "@/lib/utils"
 import { useReloadHold } from "@/lib/idle-reload"
 
@@ -50,6 +51,12 @@ type Translate = (key: string) => string
 
 /** Pseudo-id for the "new memo" composer so it shares the single-editor slot. */
 const NEW_MEMO = "__new_memo__"
+
+const toolbarButton =
+  "size-8 text-muted-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-foreground active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
+
+const rowAction =
+  "flex size-6 items-center justify-center rounded-md text-muted-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-foreground/10 hover:text-foreground active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
 
 export function ClipboardPanel({
   settings,
@@ -74,6 +81,9 @@ export function ClipboardPanel({
   } = useClipboardHistory()
   const [q, setQ] = useState("")
   const [kindFilter, setKindFilter] = useState<KindFilter>("all")
+  const filterRef = useRef<HTMLDivElement>(null)
+  const filterPillRef = useRef<HTMLSpanElement>(null)
+  useSlidingPill(filterRef, filterPillRef, kindFilter)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
   const [noteDraft, setNoteDraft] = useState("")
@@ -183,7 +193,7 @@ export function ClipboardPanel({
   return (
     <div className="flex h-full flex-col">
       {/* Toolbar */}
-      <div className="flex items-center gap-1.5 border-b bg-muted/30 px-2.5 py-1.5">
+      <div className="flex items-center gap-1 px-3 pt-2.5 pb-2">
         <SearchField
           ref={searchRef}
           value={q}
@@ -194,18 +204,18 @@ export function ClipboardPanel({
         <Button
           variant="ghost"
           size="icon"
-          className={cn("h-7 w-7", composing && "bg-amber-500/15 text-amber-700 dark:text-amber-300")}
+          className={cn(toolbarButton, composing && "bg-accent text-foreground")}
           onClick={() => (composing ? setMemoEditorId(null) : startNewMemo())}
           title={`${t("clipboard.newMemo")} (${formatCombo(shortcut("clipboard.newMemo").combo)})`}
           aria-label={t("clipboard.newMemo")}
           aria-pressed={composing}
         >
-          <NotebookPen className="h-3.5 w-3.5" />
+          <NotebookPen className="size-4" />
         </Button>
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className={toolbarButton}
           onClick={() => void setCaptureEnabled(!captureEnabled)}
           title={
             captureEnabled
@@ -219,9 +229,9 @@ export function ClipboardPanel({
           }
         >
           {captureEnabled ? (
-            <Pause className="h-3.5 w-3.5" />
+            <Pause className="size-4" />
           ) : (
-            <Play className="h-3.5 w-3.5 text-amber-500" />
+            <Play className="size-4 text-primary-text" />
           )}
         </Button>
         {entries.length > 0 && (
@@ -229,12 +239,12 @@ export function ClipboardPanel({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-[10px] text-muted-foreground hover:text-destructive"
+                size="icon"
+                className={cn(toolbarButton, "hover:text-destructive")}
                 title={t("clipboard.clearMenuTooltip")}
                 aria-label={t("clipboard.clearMenuTooltip")}
               >
-                <Trash2 className="h-3 w-3" />
+                <Trash2 className="size-4" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
@@ -243,7 +253,7 @@ export function ClipboardPanel({
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
+                variant="destructive"
                 onSelect={() => setPendingClear("all")}
               >
                 {t("clipboard.clearAll")}
@@ -254,46 +264,56 @@ export function ClipboardPanel({
       </div>
 
       {/* Kind filter */}
-      <div
-        role="radiogroup"
-        aria-label={t("clipboard.filterLabel")}
-        className="flex items-center gap-0.5 border-b px-2.5 py-1"
-      >
-        {(
-          [
-            ["all", t("clipboard.filterAll")],
-            ["clip", t("clipboard.filterClips")],
-            ["memo", t("clipboard.filterMemos")],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={kindFilter === value}
-            onClick={() => setKindFilter(value)}
-            className={cn(
-              "rounded px-2 py-0.5 text-[10px] transition-colors duration-150",
-              kindFilter === value
-                ? "bg-foreground/10 font-medium text-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="px-3 pb-1.5">
+        <div
+          ref={filterRef}
+          role="radiogroup"
+          aria-label={t("clipboard.filterLabel")}
+          className="relative flex w-fit items-center gap-0.5"
+        >
+          <span ref={filterPillRef} aria-hidden className="t-pill glass-raised rounded-full" />
+          {(
+            [
+              ["all", t("clipboard.filterAll")],
+              ["clip", t("clipboard.filterClips")],
+              ["memo", t("clipboard.filterMemos")],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={kindFilter === value}
+              data-pill-active={kindFilter === value}
+              onClick={() => setKindFilter(value)}
+              className={cn(
+                "relative z-[1] rounded-full px-3 py-1 text-[12px] transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                kindFilter === value
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {!captureEnabled && (
-        <div className="border-b bg-amber-500/10 px-3 py-1.5 text-[10px] text-amber-700 dark:text-amber-400">
+        <div className="mx-3 mb-1.5 flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-[12px] text-muted-foreground">
+          <Pause className="size-3.5 shrink-0" />
           {t("clipboard.pausedNotice")}
         </div>
       )}
 
       {/* List */}
-      <div ref={listRef} className="flex-1 overflow-y-auto">
+      {/* Top and bottom edges fade into the glass instead of a hard line. */}
+      <div
+        ref={listRef}
+        className="flex flex-1 flex-col overflow-y-auto px-3 pt-1 pb-3 [mask-image:linear-gradient(to_bottom,transparent,#000_6px,#000_calc(100%-16px),transparent)]"
+      >
         {composing && (
-          <div className="border-b border-l-2 border-l-amber-400 bg-amber-50 px-3 py-2 dark:bg-amber-400/[0.07]">
+          <div className="glass-sheet mb-2 shrink-0 rounded-xl p-2.5">
             <MemoEditor
               initial=""
               t={t}
@@ -324,13 +344,15 @@ export function ClipboardPanel({
             />
           )
         ) : (
-          filtered.map((e) => {
+          // One grouped sheet; rows sit inside it bare, parted by inset hairlines.
+          <div className="glass-group shrink-0">
+          {filtered.map((e) => {
             const memo = isMemo(e)
             if (memo && memoEditorId === e.id) {
               return (
                 <div
                   key={e.id}
-                  className="border-b border-l-2 border-l-amber-400 bg-amber-50 px-3 py-2 last:border-b-0 dark:bg-amber-400/[0.07]"
+                  className="p-3"
                 >
                   <MemoEditor
                     initial={e.text}
@@ -348,62 +370,158 @@ export function ClipboardPanel({
               key={e.id}
               data-kind={memo ? "memo" : "clip"}
               className={cn(
-                "group relative border-b text-left text-xs last:border-b-0",
-                memo
-                  ? "border-l-2 border-l-amber-400 bg-amber-50 hover:bg-amber-100/70 dark:bg-amber-400/[0.07] dark:hover:bg-amber-400/[0.12]"
-                  : "hover:bg-accent/40",
-                !memo && e.pinned && "bg-accent/20",
-                hasNote && "bg-amber-500/5",
+                "group relative text-left text-[13px] transition-[background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-accent motion-reduce:transition-none",
+                // Press feedback for the row itself, not for its action buttons.
+                "[&:has([data-reuse]:active)]:bg-foreground/10",
+                isEditingNote && "bg-accent",
               )}
             >
-              <button
-                type="button"
-                onClick={() => void handleReuse(e.id, e.text)}
-                className="flex w-full flex-col gap-0.5 px-3 py-2 pr-20 text-left"
-                title={t("clipboard.reuseTooltip")}
-              >
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => void handleReuse(e.id, e.text)}
+                  data-reuse
+                  className="flex w-full flex-col gap-0.5 px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
+                  title={t("clipboard.reuseTooltip")}
+                >
+                  <div
+                    className={cn(
+                      "whitespace-pre-wrap break-words leading-snug text-foreground",
+                      // Keep Korean words whole, but never in Chinese, Japanese
+                      // or Thai, where keep-all leaves breaks only at punctuation.
+                      !UNSPACED.test(e.text) && "break-keep",
+                      memo ? "line-clamp-4" : "line-clamp-2",
+                    )}
+                  >
+                    {memo ? e.text : e.preview}
+                  </div>
+                  {hasNote && !isEditingNote && (
+                    <div className="mt-0.5 flex items-start gap-1.5 pr-24 text-[12px] text-muted-foreground">
+                      <StickyNote className="mt-0.5 size-3 shrink-0" />
+                      <span className="min-w-0 whitespace-pre-wrap break-words">{e.note}</span>
+                    </div>
+                  )}
+                  {/* The row's actions sit on this line, so it keeps room for them. */}
+                  <div className="mt-0.5 flex items-center gap-1.5 pr-[6.5rem] text-[11px] tabular-nums text-muted-foreground">
+                    {memo && (
+                      <span className="inline-flex items-center gap-1">
+                        <NotebookPen className="size-3" />
+                        {t("clipboard.memoBadge")}
+                      </span>
+                    )}
+                    {!memo && e.pinned && <Pin className="size-3 text-foreground/70" />}
+                    {(memo || e.pinned) && <span>·</span>}
+                    <span>{timeAgo(e.ts)}</span>
+                    <span>·</span>
+                    <span>{characterCountLabel(e.text)}</span>
+                    {copiedId === e.id && (
+                      <>
+                        <span>·</span>
+                        <span className="t-text-in items-center gap-0.5 font-medium text-primary-text">
+                          <Check className="size-3" />
+                          {t("clipboard.copied")}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </button>
                 <div
                   className={cn(
-                    "whitespace-pre-wrap text-foreground",
-                    memo ? "line-clamp-4" : "line-clamp-2",
+                    "absolute right-1.5 bottom-1.5 flex items-center transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+                    hasNote || isEditingNote
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
                   )}
                 >
-                  {memo ? e.text : e.preview}
-                </div>
-                {hasNote && !isEditingNote && (
-                  <div className="mt-1 flex items-start gap-1 rounded-sm border-l-2 border-amber-500/60 bg-amber-500/5 px-1.5 py-1 text-[10px] italic text-amber-900 dark:text-amber-200">
-                    <StickyNote className="mt-px h-2.5 w-2.5 shrink-0 text-amber-600/80" />
-                    <span className="whitespace-pre-wrap">{e.note}</span>
-                  </div>
-                )}
-                <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                  {memo && (
-                    <span className="inline-flex items-center gap-0.5 font-medium text-amber-700 dark:text-amber-400">
-                      <StickyNote className="h-2.5 w-2.5" />
-                      {t("clipboard.memoBadge")}
-                    </span>
+                  {onSendToTranslate && (
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation()
+                        onSendToTranslate(e.text)
+                      }}
+                      className={rowAction}
+                      aria-label={t("clipboard.sendToTranslate")}
+                      title={t("clipboard.sendToTranslate")}
+                    >
+                      <TranslateIcon className="size-3.5" />
+                    </button>
                   )}
-                  {!memo && e.pinned && (
-                    <Pin className="h-2.5 w-2.5 text-foreground/70" />
-                  )}
-                  {memo && <span>·</span>}
-                  <span>{timeAgo(e.ts)}</span>
-                  <span>·</span>
-                  <span>{characterCountLabel(e.text)}</span>
-                  {copiedId === e.id && (
+                  {memo ? (
+                    <button
+                      type="button"
+                      onClick={(ev) => {
+                        ev.stopPropagation()
+                        openMemoEditor(e.id)
+                      }}
+                      className={rowAction}
+                      aria-label={t("clipboard.editMemo")}
+                      title={t("clipboard.editMemo")}
+                    >
+                      <Pencil className="size-3.5" />
+                    </button>
+                  ) : (
                     <>
-                      <span>·</span>
-                      <span className="t-text-in items-center gap-0.5 text-emerald-600 dark:text-emerald-500">
-                        <Check className="h-2.5 w-2.5" />
-                        {t("clipboard.copied")}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          if (isEditingNote) {
+                            cancelNoteEdit()
+                          } else {
+                            openNoteEditor(e.id, e.note ?? null)
+                          }
+                        }}
+                        className={cn(rowAction, hasNote && "text-foreground")}
+                        aria-label={
+                          hasNote ? t("clipboard.editNote") : t("clipboard.addNote")
+                        }
+                        title={
+                          hasNote ? t("clipboard.editNote") : t("clipboard.addNote")
+                        }
+                      >
+                        <StickyNote className="size-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          void togglePin(e.id)
+                        }}
+                        className={rowAction}
+                        aria-label={
+                          e.pinned ? t("clipboard.unpin") : t("clipboard.pin")
+                        }
+                        title={e.pinned ? t("clipboard.unpin") : t("clipboard.pin")}
+                      >
+                        {e.pinned ? (
+                          <PinOff className="size-3.5" />
+                        ) : (
+                          <Pin className="size-3.5" />
+                        )}
+                      </button>
                     </>
                   )}
+                  <button
+                    type="button"
+                    onClick={(ev) => {
+                      ev.stopPropagation()
+                      // Memos are the user's own writing, so deleting one asks
+                      // first; clips can be re-copied from their source.
+                      if (memo) setPendingMemoDelete(e.id)
+                      else void remove(e.id)
+                    }}
+                    className={cn(rowAction, "hover:text-destructive")}
+                    aria-label={t("clipboard.delete")}
+                    title={t("clipboard.delete")}
+                  >
+                    <X className="size-3.5" />
+                  </button>
                 </div>
-              </button>
+              </div>
               {isEditingNote && (
                 <div
-                  className="border-t bg-background px-3 py-2"
+                  className="px-3 pb-3"
                   onClick={(ev) => ev.stopPropagation()}
                 >
                   <Textarea
@@ -412,7 +530,7 @@ export function ClipboardPanel({
                     onChange={(ev) => setNoteDraft(ev.target.value)}
                     placeholder={t("clipboard.notePlaceholder")}
                     rows={3}
-                    className="min-h-[60px] resize-y text-xs"
+                    className="min-h-[60px] resize-y text-[13px]"
                     onKeyDown={(ev) => {
                       if (ev.key === "Escape") {
                         ev.preventDefault()
@@ -426,20 +544,20 @@ export function ClipboardPanel({
                       }
                     }}
                   />
-                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground">
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                     <span>{t("clipboard.noteHotkeyHint")}</span>
                     <div className="flex items-center gap-1">
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-6 px-2 text-[10px]"
+                        className="h-7 px-2.5 text-[12px]"
                         onClick={cancelNoteEdit}
                       >
                         {t("clipboard.noteCancel")}
                       </Button>
                       <Button
                         size="sm"
-                        className="h-6 px-2 text-[10px]"
+                        className="h-7 px-2.5 text-[12px]"
                         onClick={() => void commitNote(e.id)}
                       >
                         {t("clipboard.noteSave")}
@@ -448,118 +566,18 @@ export function ClipboardPanel({
                   </div>
                 </div>
               )}
-              <div
-                className={cn(
-                  "absolute right-1.5 top-1.5 flex items-center gap-0.5 transition-opacity",
-                  hasNote || isEditingNote
-                    ? "opacity-100"
-                    : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-                )}
-              >
-                {onSendToTranslate && (
-                  <button
-                    type="button"
-                    onClick={(ev) => {
-                      ev.stopPropagation()
-                      onSendToTranslate(e.text)
-                    }}
-                    className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                    aria-label={t("clipboard.sendToTranslate")}
-                    title={t("clipboard.sendToTranslate")}
-                  >
-                    <TranslateIcon className="h-3 w-3" />
-                  </button>
-                )}
-                {memo ? (
-                  <button
-                    type="button"
-                    onClick={(ev) => {
-                      ev.stopPropagation()
-                      openMemoEditor(e.id)
-                    }}
-                    className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                    aria-label={t("clipboard.editMemo")}
-                    title={t("clipboard.editMemo")}
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={(ev) => {
-                        ev.stopPropagation()
-                        if (isEditingNote) {
-                          cancelNoteEdit()
-                        } else {
-                          openNoteEditor(e.id, e.note ?? null)
-                        }
-                      }}
-                      className={cn(
-                        "rounded p-1 hover:bg-background",
-                        hasNote
-                          ? "text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                      aria-label={
-                        hasNote ? t("clipboard.editNote") : t("clipboard.addNote")
-                      }
-                      title={
-                        hasNote ? t("clipboard.editNote") : t("clipboard.addNote")
-                      }
-                    >
-                      <StickyNote className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(ev) => {
-                        ev.stopPropagation()
-                        void togglePin(e.id)
-                      }}
-                      className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                      aria-label={
-                        e.pinned ? t("clipboard.unpin") : t("clipboard.pin")
-                      }
-                      title={e.pinned ? t("clipboard.unpin") : t("clipboard.pin")}
-                    >
-                      {e.pinned ? (
-                        <PinOff className="h-3 w-3" />
-                      ) : (
-                        <Pin className="h-3 w-3" />
-                      )}
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={(ev) => {
-                    ev.stopPropagation()
-                    // Memos are the user's own writing, so deleting one asks
-                    // first; clips can be re-copied from their source.
-                    if (memo) setPendingMemoDelete(e.id)
-                    else void remove(e.id)
-                  }}
-                  className="rounded p-1 text-muted-foreground hover:bg-background hover:text-destructive"
-                  aria-label={t("clipboard.delete")}
-                  title={t("clipboard.delete")}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
             </div>
             )
-          })
+          })}
+          </div>
         )}
       </div>
 
       {/* Footer hint */}
       {loaded && entries.length > 0 && (
-        <>
-          <Separator />
-          <div className="px-3 py-1 text-[10px] text-muted-foreground">
-            {t("clipboard.footerHint")}
-          </div>
-        </>
+        <div className="px-6 pt-0.5 pb-2 text-[11px] text-muted-foreground">
+          {t("clipboard.footerHint")}
+        </div>
       )}
 
       <ConfirmDialog
@@ -636,7 +654,7 @@ function MemoEditor({
         placeholder={t("clipboard.memoPlaceholder")}
         aria-label={t("clipboard.memoPlaceholder")}
         rows={4}
-        className="min-h-[76px] resize-y border-amber-300/70 bg-background/80 text-xs focus-visible:ring-amber-400/60 dark:border-amber-400/30"
+        className="min-h-[76px] resize-y bg-transparent text-[13px] dark:bg-transparent"
         onKeyDown={(ev) => {
           if (ev.key === "Escape") {
             ev.preventDefault()
@@ -647,20 +665,20 @@ function MemoEditor({
           }
         }}
       />
-      <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted-foreground">
+      <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span>{t("clipboard.noteHotkeyHint")}</span>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 px-2 text-[10px]"
+            className="h-7 px-2.5 text-[12px]"
             onClick={onCancel}
           >
             {t("clipboard.noteCancel")}
           </Button>
           <Button
             size="sm"
-            className="h-6 px-2 text-[10px]"
+            className="h-7 px-2.5 text-[12px]"
             disabled={blank || saving}
             onClick={() => void save()}
           >
@@ -682,10 +700,10 @@ function EmptyState({
   hint?: string
 }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-12 text-center text-[11px] text-muted-foreground">
+    <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 py-12 text-center text-muted-foreground">
       {icon}
-      <div>{text}</div>
-      {hint && <div className="text-[10px] opacity-70">{hint}</div>}
+      <div className="mt-1 text-[13px] font-medium text-foreground/80">{text}</div>
+      {hint && <div className="max-w-[260px] text-[12px] leading-snug">{hint}</div>}
     </div>
   )
 }

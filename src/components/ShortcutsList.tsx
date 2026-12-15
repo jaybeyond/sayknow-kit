@@ -38,17 +38,17 @@ export function ShortcutsList({
   }, [])
 
   return (
-    <div className="space-y-6">
-      <p className="text-[12px] leading-relaxed text-muted-foreground">{t("shortcuts.intro")}</p>
+    <div className="space-y-5">
+      <p className="px-3 text-[12px] leading-snug break-keep text-muted-foreground">{t("shortcuts.intro")}</p>
       {SHORTCUT_GROUPS.map((group) => (
-        <section key={group} aria-labelledby={`shortcuts-${group}`}>
+        <section key={group} aria-labelledby={`shortcuts-${group}`} className="space-y-1.5">
           <h3
             id={`shortcuts-${group}`}
-            className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
+            className="px-3 text-[11px] font-medium text-muted-foreground"
           >
             {t(`shortcuts.group.${group}`)}
           </h3>
-          <ul className="divide-y rounded-lg border">
+          <ul className="glass-group">
             {SHORTCUTS.filter((s) => s.group === group).map((s) => (
               <ShortcutRow
                 key={s.id}
@@ -77,11 +77,11 @@ function ShortcutRow({
   refusedNote: string | null
 }) {
   return (
-    <li data-shortcut={def.id} className="flex items-center justify-between gap-4 px-3 py-2">
+    <li data-shortcut={def.id} className="flex min-h-11 items-center justify-between gap-4 px-3 py-2.5">
       <div className="min-w-0">
-        <div className="text-[13px]">{label}</div>
+        <div className="text-[13px] leading-snug">{label}</div>
         {refusedNote && (
-          <div className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-400">{refusedNote}</div>
+          <div className="mt-0.5 text-[12px] leading-snug text-amber-700 dark:text-amber-400">{refusedNote}</div>
         )}
       </div>
       <kbd
@@ -94,7 +94,7 @@ function ShortcutRow({
           <span
             key={`${k}-${i}`}
             aria-hidden
-            className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-b-2 bg-muted/60 px-1.5 text-[11px] font-medium text-foreground"
+            className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-background/70 px-1.5 text-[12px] font-medium text-foreground shadow-[0_1px_0_var(--border)] dark:bg-white/[0.06]"
           >
             {k}
           </span>

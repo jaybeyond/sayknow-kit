@@ -1,11 +1,13 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react"
 import {
+  ArrowDownUp,
   ArrowLeftRight,
   Check,
   Copy,
@@ -13,6 +15,7 @@ import {
   GripVertical,
   CornerDownLeft,
   Loader2,
+  RotateCcw,
   Sparkles,
   Eraser,
   X,
@@ -21,7 +24,6 @@ import { readText as readClipboardText } from "@tauri-apps/plugin-clipboard-mana
 import { useShortcuts } from "@/hooks/useShortcuts"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { Separator } from "@/components/ui/separator"
 import {
   Popover,
   PopoverContent,
@@ -33,7 +35,7 @@ import { useDebounce } from "@/hooks/useDebounce"
 import { useModels } from "@/hooks/useModels"
 import { useHistory } from "@/hooks/useHistory"
 import { useUsage } from "@/hooks/useUsage"
-import type { Settings } from "@/hooks/useSettings"
+import { FAVORITE_LANGS_MAX, type Settings } from "@/hooks/useSettings"
 import type { ThemeMode } from "@/hooks/useTheme"
 import { isTauri } from "@/lib/runtime"
 import { cn } from "@/lib/utils"
@@ -47,10 +49,11 @@ import {
   LANGS,
   type LangCode,
 } from "@/lib/openrouter"
-import { REWRITE_PRESETS, buildRewritePrompt } from "@/lib/rewrite"
+import { REWRITE_FOLLOW_UPS, REWRITE_PRESETS, buildRewritePrompt } from "@/lib/rewrite"
 import { useT } from "@/i18n"
 import { deeplSupports, deeplTranslate, DeeplError } from "@/lib/deepl"
 import { translationMemory } from "@/lib/translation-memory"
+import { diffWords } from "@/lib/text-diff"
 import { carry, takeCarried, useBeforeReload, useReloadHold } from "@/lib/idle-reload"
 
 const REFINE_PRESETS = [
@@ -60,10 +63,17 @@ const REFINE_PRESETS = [
   { id: "business", labelKey: "refine.business", instruction: "Use a professional business email tone." },
   { id: "literal", labelKey: "refine.literal", instruction: "Make it more literal." },
 ] as const
+/** Input pane share of the stacked layout, in percent. */
+const STACKED_SPLIT = 42
+
 type RewriteCard = {
   id: string
-  presetId: string
   label: string
+  /** The draft this card rewrote; what its changes are marked against. */
+  source: string
+  instruction: string
+  /** Name of the follow-up applied on top, if any. */
+  followUp: string | null
   text: string
   loading: boolean
   error: string | null
@@ -119,9 +129,11 @@ export function TranslatePanel({
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [refineText, setRefineText] = useState("")
-  const [rewriteSelected, setRewriteSelected] = useState<string[]>(["polish", "casual"])
+  const rewriteSelected = settings.rewritePresets
   const [rewriteCards, setRewriteCards] = useState<RewriteCard[]>([])
-  const rewriteAbort = useRef<AbortController | null>(null)
+  // One controller per card, so a card's retry cannot cancel its neighbours.
+  const rewriteAborts = useRef(new Map<string, AbortController>())
+  const rewriteBusy = rewriteCards.some((c) => c.loading)
   const rewriteMode = settings.workspaceMode === "rewrite"
   const abortRef = useRef<AbortController | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -129,19 +141,19 @@ export function TranslatePanel({
   const modePillRef = useRef<HTMLSpanElement>(null)
   useSlidingPill(modeRef, modePillRef, rewriteMode ? "rewrite" : "translate")
   const [compactSplit, setCompactSplit] = useState(50)
-  const [stackedSplit, setStackedSplit] = useState(36)
+  const [stackedSplit, setStackedSplit] = useState(STACKED_SPLIT)
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const { models } = useModels(settings.apiKey, settings.baseURL, settings.provider)
   // History is listed and restored from the tab strip; this panel only files
   // new entries into it.
   const { add: addHistory } = useHistory()
   const { record: recordUsage } = useUsage()
-  useReloadHold(translating || refining || rewriteCards.some((c) => c.loading))
+  useReloadHold(translating || refining || rewriteBusy)
   useBeforeReload(() => {
     if (input || output) carry("translate", { input, output })
   })
 
-  const debounced = useDebounce(input, 1500)
+  const debounced = useDebounce(input, settings.autoTranslateDelay)
   // Tracks the source text that produced the currently-shown `output`.
   // The auto-translate effect uses this to skip re-translating an input
   // that already has a fresh result (e.g. after restoring from history,
@@ -171,7 +183,9 @@ export function TranslatePanel({
 
   // Pull in text injected from the clipboard history tab. nonce changes even
   // for identical text so the user can re-send the same entry repeatedly.
-  /* eslint-disable react-hooks/exhaustive-deps */
+  // The injection is an event delivered as a prop; resetting the panel's
+  // state when it lands is the point of this effect.
+  /* eslint-disable react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!injectedInput) return
     const text = injectedInput.text.trim()
@@ -189,7 +203,7 @@ export function TranslatePanel({
       update({ from: injectedInput.from, to: injectedInput.to })
     }
   }, [injectedInput?.nonce])
-  /* eslint-enable react-hooks/exhaustive-deps */
+  /* eslint-enable react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
 
   /** DeepL is only in play when it is selected, keyed, and covers the pair. */
   const deeplReady =
@@ -380,7 +394,7 @@ export function TranslatePanel({
    *  ⌘N is a keyboard action repeated all day, and stays instant. */
   function clearSession({ dissolve = false }: { dissolve?: boolean } = {}) {
     abortRef.current?.abort()
-    rewriteAbort.current?.abort()
+    abortRewrites()
     if (dissolve) dissolveClear(inputRef.current, () => setInput(""))
     else setInput("")
     setOutput("")
@@ -392,8 +406,10 @@ export function TranslatePanel({
     lastTranslatedRef.current = ""
   }
 
+  /** ⌘⏎ and the run buttons: whichever job the workspace is on. */
   function forceTranslate() {
-    runTranslate(input)
+    if (rewriteMode) void runRewrite()
+    else runTranslate(input)
   }
 
   function swap() {
@@ -420,13 +436,19 @@ export function TranslatePanel({
       swap()
     },
     "translate.copy": () => {
-      if (rewriteMode || !output) return false
+      if (rewriteMode) {
+        const first = rewriteCards.find((c) => !c.loading && c.text)
+        if (!first) return false
+        void copyRewrite(first.text)
+        return
+      }
+      if (!output) return false
       void handleCopy()
     },
     "translate.stop": () => {
-      if (!translating && !refining && !rewriteCards.some((c) => c.loading)) return false
+      if (!translating && !refining && !rewriteBusy) return false
       stopTranslate()
-      rewriteAbort.current?.abort()
+      abortRewrites()
       setRewriteCards((cards) => cards.map((c) => (c.loading ? { ...c, loading: false } : c)))
     },
   })
@@ -501,71 +523,93 @@ export function TranslatePanel({
     refine(t)
     setRefineText("")
   }
+  const rewriteOptions = [
+    ...REWRITE_PRESETS.map((p) => ({ id: p.id, label: t(p.labelKey), instruction: p.instruction })),
+    // A half-written custom entry in settings is not a job yet.
+    ...settings.customRewritePresets.filter((p) => p.label.trim() && p.instruction.trim()),
+  ]
+
   function toggleRewritePreset(id: string) {
-    setRewriteSelected((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    )
+    update({
+      rewritePresets: rewriteSelected.includes(id)
+        ? rewriteSelected.filter((item) => item !== id)
+        : [...rewriteSelected, id],
+    })
+  }
+
+  function abortRewrites() {
+    for (const ctrl of rewriteAborts.current.values()) ctrl.abort()
+    rewriteAborts.current.clear()
+  }
+
+  const patchCard = (id: string, patch: Partial<RewriteCard>) =>
+    setRewriteCards((prev) => prev.map((card) => (card.id === id ? { ...card, ...patch } : card)))
+
+  /** Rewrites `base` into card `id`, streaming where the provider streams. */
+  async function runCard(id: string, base: string, instruction: string, followUp: string | null) {
+    rewriteAborts.current.get(id)?.abort()
+    const ctrl = new AbortController()
+    rewriteAborts.current.set(id, ctrl)
+    patchCard(id, { text: "", loading: true, error: null, followUp })
+    try {
+      const result = await chat({
+        apiKey: settings.apiKey,
+        baseURL: settings.baseURL,
+        provider: settings.provider,
+        model: settings.model,
+        fallbackModel: settings.fallbackModel,
+        messages: buildRewritePrompt(base, instruction, settings.customRefinePrompt),
+        signal: ctrl.signal,
+        onDelta: (chunk) => {
+          if (ctrl.signal.aborted) return
+          setRewriteCards((prev) => prev.map((c) => (c.id === id ? { ...c, text: c.text + chunk } : c)))
+        },
+      })
+      if (ctrl.signal.aborted) return
+      patchCard(id, { text: result.content, loading: false })
+      if (result.usage) {
+        recordUsage({
+          modelId: result.model,
+          models,
+          promptTokens: result.usage.prompt_tokens ?? 0,
+          completionTokens: result.usage.completion_tokens ?? 0,
+        })
+      }
+    } catch (e) {
+      if (ctrl.signal.aborted) return
+      patchCard(id, { loading: false, error: e instanceof Error ? e.message : String(e) })
+    } finally {
+      if (rewriteAborts.current.get(id) === ctrl) rewriteAborts.current.delete(id)
+    }
   }
 
   async function runRewrite() {
     const draft = input.trim()
     if (draft.length < 2 || rewriteSelected.length === 0) return
-    rewriteAbort.current?.abort()
-    const ctrl = new AbortController()
-    rewriteAbort.current = ctrl
-    const jobs = REWRITE_PRESETS.filter((p) => rewriteSelected.includes(p.id))
+    abortRewrites()
+    const jobs = rewriteOptions.filter((p) => rewriteSelected.includes(p.id))
     const stamp = Date.now()
-    setRewriteCards(
-      jobs.map((p) => ({
-        id: `${p.id}-${stamp}`,
-        presetId: p.id,
-        label: t(p.labelKey),
-        text: "",
-        loading: true,
-        error: null,
-      })),
-    )
+    const cards: RewriteCard[] = jobs.map((p) => ({
+      id: `${p.id}-${stamp}`,
+      label: p.label,
+      source: draft,
+      instruction: p.instruction,
+      followUp: null,
+      text: "",
+      loading: true,
+      error: null,
+    }))
+    setRewriteCards(cards)
     setError(null)
-    await Promise.all(
-      jobs.map(async (preset) => {
-        try {
-          const result = await chat({
-            apiKey: settings.apiKey,
-            baseURL: settings.baseURL,
-            provider: settings.provider,
-            model: settings.model,
-            fallbackModel: settings.fallbackModel,
-            messages: buildRewritePrompt(draft, preset.instruction, settings.customRefinePrompt),
-            signal: ctrl.signal,
-          })
-          if (ctrl.signal.aborted) return
-          setRewriteCards((prev) =>
-            prev.map((card) =>
-              card.id === `${preset.id}-${stamp}`
-                ? { ...card, text: result.content, loading: false }
-                : card,
-            ),
-          )
-          if (result.usage) {
-            recordUsage({
-              modelId: result.model,
-              models,
-              promptTokens: result.usage.prompt_tokens ?? 0,
-              completionTokens: result.usage.completion_tokens ?? 0,
-            })
-          }
-        } catch (e) {
-          if (ctrl.signal.aborted) return
-          setRewriteCards((prev) =>
-            prev.map((card) =>
-              card.id === `${preset.id}-${stamp}`
-                ? { ...card, loading: false, error: e instanceof Error ? e.message : String(e) }
-                : card,
-            ),
-          )
-        }
-      }),
-    )
+    await Promise.all(cards.map((c) => runCard(c.id, c.source, c.instruction, null)))
+  }
+
+  function retryCard(card: RewriteCard) {
+    void runCard(card.id, card.source, card.instruction, null)
+  }
+
+  function followUpCard(card: RewriteCard, followUp: (typeof REWRITE_FOLLOW_UPS)[number]) {
+    void runCard(card.id, card.text, followUp.instruction, t(followUp.labelKey))
   }
 
   async function copyRewrite(text: string) {
@@ -587,7 +631,6 @@ export function TranslatePanel({
     lastTranslatedRef.current = ""
     inputRef.current?.focus()
   }
-
 
   const targetLang =
     LANGS.find((l) => l.code === settings.to)?.label ?? settings.to
@@ -646,24 +689,65 @@ export function TranslatePanel({
     setSplit((current) => clampSplit(current + delta))
   }
 
+  // Typed text the debounce has not caught up with yet. Shown as a chip that
+  // also tells the user ⌘⏎ skips the wait; it appears with the keystroke and
+  // is not animated, since typing is keyboard-initiated.
+  const pending =
+    settings.autoTranslate &&
+    !rewriteMode &&
+    !translating &&
+    input !== debounced &&
+    input.trim().length >= 2
+
+  // The favourites row fades at its right edge only when it actually scrolls;
+  // a fade on a row that fits would eat the last chip.
+  const favRowRef = useRef<HTMLDivElement>(null)
+  const [favOverflow, setFavOverflow] = useState(false)
+  useEffect(() => {
+    const el = favRowRef.current
+    if (!el) return
+    const measure = () => setFavOverflow(el.scrollWidth > el.clientWidth + 1)
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [settings.favoriteLangs, isCompact, rewriteMode])
+
+  // Picking the current source as the target swaps the pair, as the swap
+  // button would, instead of translating a language into itself.
+  const pickTarget = (code: LangCode) =>
+    update(settings.from === code ? { to: code, from: settings.to } : { to: code })
+  const toggleFavorite = (code: LangCode) => {
+    const current = settings.favoriteLangs
+    update({
+      favoriteLangs: current.includes(code)
+        ? current.filter((c) => c !== code)
+        : [...current, code].slice(0, FAVORITE_LANGS_MAX),
+    })
+  }
+
   const targetIndicator =
     translating || refining ? (
       <button
         type="button"
         onClick={stopTranslate}
-        className="group inline-flex items-center gap-1 rounded-full border border-border/60 bg-background px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground hover:border-destructive/60 hover:text-destructive"
+        className="group inline-flex items-center gap-1 rounded-full border border-border/60 bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-destructive/60 hover:text-destructive"
         aria-label={t("stop")}
       >
         <Loader2 className="h-2.5 w-2.5 animate-spin group-hover:hidden" />
         <X className="hidden h-2.5 w-2.5 group-hover:inline" />
-        <span>{targetLang}</span>
         <span className="hidden text-destructive group-hover:inline">{t("stop")}</span>
       </button>
-    ) : (
-      <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-        {targetLang}
-      </span>
-    )
+    ) : pending ? (
+      <button
+        type="button"
+        onClick={forceTranslate}
+        className="inline-flex items-center rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-[color,transform] duration-150 hover:text-foreground active:scale-[0.97] dark:bg-white/[0.08]"
+      >
+        {t("output.pending")}
+      </button>
+    ) : null
 
   const outputBody = output ? (
     output
@@ -689,7 +773,7 @@ export function TranslatePanel({
           <span
             ref={modePillRef}
             aria-hidden
-            className="t-pill rounded-full bg-background shadow-sm dark:bg-white/[0.12] dark:shadow-none"
+            className="t-pill glass-raised rounded-full"
           />
           <button
             type="button"
@@ -708,13 +792,51 @@ export function TranslatePanel({
             {t("workspace.rewrite")}
           </button>
         </div>
-        {!rewriteMode && (
+        {/* One click to a starred target language. The stars live in the
+            language list; compact mode has its pickers here instead. */}
+        {!isCompact && !rewriteMode && settings.favoriteLangs.length > 0 && (
+          <>
+            <span aria-hidden className="mx-1 h-3.5 w-px shrink-0 bg-border" />
+            <div
+              role="group"
+              aria-label={t("lang.favoritesBar")}
+              ref={favRowRef}
+              className={cn(
+                "no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto",
+                favOverflow && "[mask-image:linear-gradient(to_right,#000_calc(100%-20px),transparent)]",
+              )}
+            >
+              {settings.favoriteLangs.map((code) => {
+                const active = settings.to === code
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => pickTarget(code)}
+                    className={cn(
+                      "h-6 shrink-0 rounded-full px-2.5 text-[11px] font-medium transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97]",
+                      active
+                        ? "bg-primary/12 text-primary-text dark:bg-primary/20"
+                        : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground dark:hover:bg-white/[0.08]",
+                    )}
+                  >
+                    {LANGS.find((l) => l.code === code)?.label ?? code}
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        )}
+        {isCompact && !rewriteMode && (
           <>
             <LangPicker
               value={settings.from}
               onChange={(v) => update({ from: v })}
               showAuto
               uiLocale={settings.uiLocale}
+              favorites={settings.favoriteLangs}
+              onToggleFavorite={toggleFavorite}
             />
             <Button
               variant="ghost"
@@ -730,6 +852,8 @@ export function TranslatePanel({
               value={settings.to}
               onChange={(v) => update({ to: v })}
               uiLocale={settings.uiLocale}
+              favorites={settings.favoriteLangs}
+              onToggleFavorite={toggleFavorite}
             />
           </>
         )}
@@ -752,9 +876,11 @@ export function TranslatePanel({
                 }
               }}
               placeholder={
-                settings.autoTranslate
-                  ? t("input.placeholderAuto")
-                  : t("input.placeholderManual")
+                rewriteMode
+                  ? t("input.placeholderRewrite")
+                  : settings.autoTranslate
+                    ? t("input.placeholderAuto")
+                    : t("input.placeholderManual")
               }
               autoFocus
               className="field-sizing-fixed min-h-0 flex-1 resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 text-[13px] leading-relaxed shadow-none transition-none placeholder:text-muted-foreground/70 focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
@@ -776,13 +902,26 @@ export function TranslatePanel({
             <GripVertical className="h-4 w-2.5 text-muted-foreground/50 group-hover:text-muted-foreground" />
           </div>
           <div className="flex min-w-0 flex-1 flex-col px-3 py-2">
-            <div className="mb-1 flex items-center">{targetIndicator}</div>
+            <div className="mb-1 flex items-center">
+              {targetIndicator ?? (
+                <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {targetLang}
+                </span>
+              )}
+            </div>
             <div
               className="flex-1 overflow-y-auto whitespace-pre-wrap text-[13px] leading-relaxed"
               aria-live="polite"
             >
               {rewriteMode ? (
-                <RewriteResults cards={rewriteCards} t={t} onCopy={copyRewrite} onUseAsInput={replaceInputWithRewrite} />
+                <RewriteResults
+                  cards={rewriteCards}
+                  t={t}
+                  onCopy={copyRewrite}
+                  onUseAsInput={replaceInputWithRewrite}
+                  onRetry={retryCard}
+                  onFollowUp={followUpCard}
+                />
               ) : (
                 outputBody
               )}
@@ -792,9 +931,22 @@ export function TranslatePanel({
       ) : (
         <div ref={splitContainerRef} className="flex min-h-0 flex-1 flex-col">
           <div
-            className="flex min-h-[120px] shrink-0 flex-col overflow-hidden px-3 pt-3"
+            className="flex min-h-[120px] shrink-0 flex-col overflow-hidden px-5 pt-3"
             style={{ height: `${stackedSplit}%` }}
           >
+            {!rewriteMode && (
+              <div className="mb-1 flex items-center">
+                <LangPicker
+                  variant="label"
+                  value={settings.from}
+                  onChange={(v) => update({ from: v })}
+                  showAuto
+                  uiLocale={settings.uiLocale}
+                  favorites={settings.favoriteLangs}
+                  onToggleFavorite={toggleFavorite}
+                />
+              </div>
+            )}
             <Textarea
               ref={inputRef}
               value={input}
@@ -806,46 +958,94 @@ export function TranslatePanel({
                 }
               }}
               placeholder={
-                settings.autoTranslate
-                  ? t("input.placeholderAuto")
-                  : t("input.placeholderManual")
+                rewriteMode
+                  ? t("input.placeholderRewrite")
+                  : settings.autoTranslate
+                    ? t("input.placeholderAuto")
+                    : t("input.placeholderManual")
               }
               autoFocus
-              className="field-sizing-fixed min-h-0 flex-1 resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 text-[14px] leading-relaxed shadow-none transition-none placeholder:text-muted-foreground/70 focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
+              className={cn(
+                "field-sizing-fixed min-h-0 flex-1 resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 pb-2 shadow-none transition-none [mask-image:linear-gradient(to_bottom,#000_calc(100%-14px),transparent)] placeholder:text-muted-foreground/60 focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent",
+                rewriteMode
+                  ? "text-[14px] leading-relaxed"
+                  : "text-[17px] leading-snug font-medium tracking-[-0.01em] placeholder:font-semibold",
+              )}
             />
           </div>
 
-          <div
-            role="separator"
-            tabIndex={0}
-            aria-label={t("output.resize")}
-            aria-orientation="horizontal"
-            aria-valuemin={splitLimits.min}
-            aria-valuemax={splitLimits.max}
-            aria-valuenow={Math.round(split)}
-            className="group flex h-7 shrink-0 cursor-row-resize items-center gap-2 px-3 outline-none hover:bg-muted/40 focus-visible:bg-muted/60 focus-visible:ring-1 focus-visible:ring-ring"
-            onPointerDown={beginSplitResize}
-            onDoubleClick={() => setStackedSplit(36)}
-            onKeyDown={resizeSplitWithKeyboard}
-          >
-            <Separator className="pointer-events-none flex-1" />
+          {/* The divider, as in Apple's Translate: a hairline the panes are
+              resized by, with the swap button sitting on it. */}
+          <div className="relative shrink-0">
             <div
-              className="flex items-center gap-1"
-              onPointerDown={(event) => event.stopPropagation()}
+              role="separator"
+              tabIndex={0}
+              aria-label={t("output.resize")}
+              aria-orientation="horizontal"
+              aria-valuemin={splitLimits.min}
+              aria-valuemax={splitLimits.max}
+              aria-valuenow={Math.round(split)}
+              className="group flex h-6 cursor-row-resize items-center gap-1.5 px-5 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+              onPointerDown={beginSplitResize}
+              onDoubleClick={() => setStackedSplit(STACKED_SPLIT)}
+              onKeyDown={resizeSplitWithKeyboard}
             >
-              {targetIndicator}
+              <div className="h-px flex-1 bg-border transition-colors duration-150 group-hover:bg-foreground/20" />
+              <div className="w-5 shrink-0" />
+              <div className="h-px flex-1 bg-border transition-colors duration-150 group-hover:bg-foreground/20" />
             </div>
-            <GripHorizontal className="pointer-events-none h-3 w-3 text-muted-foreground/50 group-hover:text-muted-foreground" />
-            <Separator className="pointer-events-none flex-1" />
+            {rewriteMode ? (
+              <GripHorizontal className="pointer-events-none absolute top-1/2 left-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 text-muted-foreground/60" />
+            ) : (
+              <button
+                type="button"
+                onClick={swap}
+                disabled={settings.from === "auto"}
+                aria-label={t("header.swap")}
+                title={t("header.swap")}
+                // Auto-detect has no source to swap to: the arrow stays as a
+                // quiet marker and takes no pointer at all.
+                className="absolute top-1/2 left-1/2 flex size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-[color,scale,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-primary-text active:scale-[0.9] disabled:pointer-events-none disabled:opacity-35"
+              >
+                <ArrowDownUp className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
-          <div className="min-h-[160px] flex-1 overflow-y-auto px-3 pb-3">
+          <div className="flex min-h-[160px] flex-1 flex-col overflow-hidden px-5 pb-3">
+            {!rewriteMode && (
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <LangPicker
+                  variant="label"
+                  value={settings.to}
+                  onChange={(v) => update({ to: v })}
+                  uiLocale={settings.uiLocale}
+                  className="text-primary-text"
+                  favorites={settings.favoriteLangs}
+                  onToggleFavorite={toggleFavorite}
+                />
+                {targetIndicator}
+              </div>
+            )}
             <div
-              className="min-h-[120px] whitespace-pre-wrap text-[14px] leading-relaxed"
+              className={cn(
+                "min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap",
+                rewriteMode
+                  ? "text-[14px] leading-relaxed"
+                  : "text-[17px] leading-snug font-medium tracking-[-0.01em]",
+                !rewriteMode && output && "text-primary-text",
+              )}
               aria-live="polite"
             >
               {rewriteMode ? (
-                <RewriteResults cards={rewriteCards} t={t} onCopy={copyRewrite} onUseAsInput={replaceInputWithRewrite} />
+                <RewriteResults
+                  cards={rewriteCards}
+                  t={t}
+                  onCopy={copyRewrite}
+                  onUseAsInput={replaceInputWithRewrite}
+                  onRetry={retryCard}
+                  onFollowUp={followUpCard}
+                />
               ) : (
                 outputBody
               )}
@@ -858,7 +1058,7 @@ export function TranslatePanel({
         <div className="flex flex-wrap items-center gap-1">
           {rewriteMode ? (
             <>
-              {REWRITE_PRESETS.map((p) => {
+              {rewriteOptions.map((p) => {
                 const on = rewriteSelected.includes(p.id)
                 return (
                   <Button
@@ -868,17 +1068,17 @@ export function TranslatePanel({
                     className="h-6 rounded-full px-2.5 text-[11px]"
                     onClick={() => toggleRewritePreset(p.id)}
                   >
-                    {t(p.labelKey)}
+                    {p.label}
                   </Button>
                 )
               })}
               <Button
                 size="sm"
                 className="ml-auto h-7 rounded-full px-3 text-[11px]"
-                disabled={input.trim().length < 2 || rewriteSelected.length === 0 || rewriteCards.some((c) => c.loading)}
+                disabled={input.trim().length < 2 || rewriteSelected.length === 0 || rewriteBusy}
                 onClick={() => void runRewrite()}
               >
-                {rewriteCards.some((c) => c.loading) ? (
+                {rewriteBusy ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <Sparkles className="h-3 w-3" />
@@ -1022,41 +1222,103 @@ function RewriteResults({
   t,
   onCopy,
   onUseAsInput,
+  onRetry,
+  onFollowUp,
 }: {
   cards: RewriteCard[]
   t: (k: string) => string
   onCopy: (text: string) => void
   onUseAsInput: (text: string) => void
+  onRetry: (card: RewriteCard) => void
+  onFollowUp: (card: RewriteCard, followUp: (typeof REWRITE_FOLLOW_UPS)[number]) => void
 }) {
+  // Off: the result with what it added marked. On: what it removed, struck.
+  const [showRemoved, setShowRemoved] = useState(false)
   if (cards.length === 0) {
     return <span className="text-muted-foreground">{t("rewrite.empty")}</span>
   }
+  const action =
+    "h-6 rounded-full px-2 text-[11px] text-muted-foreground transition-[background-color,color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40 dark:hover:bg-white/[0.08]"
   return (
     <div className="space-y-2">
+      <div className="flex justify-end">
+        <button
+          type="button"
+          aria-pressed={showRemoved}
+          onClick={() => setShowRemoved((v) => !v)}
+          className={cn(action, showRemoved && "bg-foreground/[0.06] text-foreground dark:bg-white/[0.08]")}
+        >
+          {t("rewrite.compare")}
+        </button>
+      </div>
       {cards.map((card) => (
         <div key={card.id} className="rounded-lg border bg-muted/30 p-2">
           <div className="mb-1 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium">{card.label}</span>
+            <span className="truncate text-[11px] font-medium">
+              {card.label}
+              {card.followUp && <span className="text-muted-foreground"> · {card.followUp}</span>}
+            </span>
             {!card.loading && card.text && (
-              <span className="flex flex-wrap justify-end gap-1">
-                <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-[11px] active:scale-[0.98]" onClick={() => onUseAsInput(card.text)}>
+              <span className="flex shrink-0 items-center gap-0.5">
+                <button type="button" className={action} onClick={() => onUseAsInput(card.text)}>
                   {t("rewrite.useAsInput")}
-                </Button>
-                <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-[11px] active:scale-[0.98]" onClick={() => onCopy(card.text)}>
+                </button>
+                <button type="button" className={action} onClick={() => onCopy(card.text)}>
                   {t("copy")}
-                </Button>
+                </button>
               </span>
             )}
           </div>
-          {card.loading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-          ) : card.error ? (
+          {card.error ? (
             <p className="text-[12px] text-destructive">{card.error}</p>
+          ) : card.loading && !card.text ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
           ) : (
-            <p className="whitespace-pre-wrap text-[13px] leading-relaxed">{card.text}</p>
+            <p className="whitespace-pre-wrap text-[13px] leading-relaxed">
+              {card.loading ? card.text : <DiffText before={card.source} after={card.text} showRemoved={showRemoved} />}
+            </p>
+          )}
+          {!card.loading && (card.text || card.error) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-0.5">
+              <button type="button" className={action} onClick={() => onRetry(card)}>
+                <RotateCcw className="mr-1 inline size-3 align-[-2px]" aria-hidden />
+                {t("rewrite.retry")}
+              </button>
+              {card.text &&
+                REWRITE_FOLLOW_UPS.map((f) => (
+                  <button key={f.id} type="button" className={action} onClick={() => onFollowUp(card, f)}>
+                    {t(f.labelKey)}
+                  </button>
+                ))}
+            </div>
           )}
         </div>
       ))}
     </div>
+  )
+}
+
+/** The rewrite with its edits marked against the draft it came from. */
+function DiffText({ before, after, showRemoved }: { before: string; after: string; showRemoved: boolean }) {
+  const parts = useMemo(() => diffWords(before, after), [before, after])
+  // Too long to compare, or rewritten top to bottom: marks would cover it all.
+  const kept = parts?.reduce((n, p) => n + (p.kind === "same" ? p.text.trim().length : 0), 0) ?? 0
+  if (!parts || kept === 0) return <>{after}</>
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.kind === "same" ? (
+          <span key={i}>{p.text}</span>
+        ) : p.kind === "add" ? (
+          <mark key={i} className="rounded-[3px] bg-primary/12 text-inherit dark:bg-primary/22">
+            {p.text}
+          </mark>
+        ) : showRemoved ? (
+          <del key={i} className="text-muted-foreground decoration-destructive/60">
+            {p.text}
+          </del>
+        ) : null,
+      )}
+    </>
   )
 }

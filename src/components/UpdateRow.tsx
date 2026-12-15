@@ -46,9 +46,9 @@ export function UpdateRow({
   }
 
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0 text-xs text-muted-foreground">
+    <div className="space-y-1.5 px-3 py-2.5">
+      <div className="flex min-h-7 items-center justify-between gap-3">
+        <div className="min-w-0 text-[13px] text-muted-foreground">
           {status.state === "checking" && t("update.checking")}
           {status.state === "current" && t("update.upToDate")}
           {status.state === "failed" && t("update.failed")}
@@ -56,20 +56,25 @@ export function UpdateRow({
             <button
               type="button"
               onClick={() => openExternal(status.url)}
-              className="inline-flex items-center gap-1 text-foreground hover:text-foreground/80"
+              className="inline-flex items-center gap-1 font-medium text-primary-text [@media(hover:hover)]:hover:underline underline-offset-2"
             >
               {t("update.available").replace("{version}", status.latest)}
-              <ExternalLink className="h-3 w-3" />
+              <ExternalLink className="size-3.5" />
             </button>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           {status.state === "outdated" && (
-            <Button size="sm" disabled={installing} onClick={() => void install()}>
+            <Button
+              size="sm"
+              className="h-7 gap-1 px-2.5 text-[12px] tabular-nums active:scale-[0.97]"
+              disabled={installing}
+              onClick={() => void install()}
+            >
               {installing ? (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin" />
               ) : (
-                <Download className="mr-1.5 h-3.5 w-3.5" />
+                <Download className="size-3.5" />
               )}
               {installing
                 ? progress?.phase === "installing"
@@ -83,18 +88,19 @@ export function UpdateRow({
           <Button
             variant="outline"
             size="sm"
+            className="h-7 gap-1 px-2.5 text-[12px] active:scale-[0.97]"
             disabled={status.state === "checking" || installing}
             onClick={() => void check(true)}
           >
             <RefreshCw
-              className={cn("mr-1.5 h-3.5 w-3.5", status.state === "checking" && "animate-spin")}
+              className={cn("size-3.5", status.state === "checking" && "animate-spin")}
             />
             {t("update.check")}
           </Button>
         </div>
       </div>
       {installError && (
-        <p className="text-[10px] text-destructive">
+        <p className="text-[12px] leading-snug break-words text-destructive">
           {t("update.installFailed")} — {installError}
         </p>
       )}

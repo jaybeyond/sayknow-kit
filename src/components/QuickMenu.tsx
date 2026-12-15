@@ -7,13 +7,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import type { Settings } from "@/hooks/useSettings"
 import { useUpdateStatus } from "@/hooks/useUpdateStatus"
 import { useT } from "@/i18n"
 import { isTauri, openExternal } from "@/lib/runtime"
 import { invoke } from "@tauri-apps/api/core"
+import { cn } from "@/lib/utils"
 
 /**
  * The gear popover: translate mode, clipboard-on-hotkey, and the door to the
@@ -66,36 +66,45 @@ export function QuickMenu({
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-[260px] p-3">
+      <PopoverContent
+        align="end"
+        sideOffset={6}
+        className="w-[260px] max-w-[calc(100vw-16px)] p-3"
+      >
         <div className="space-y-3">
-          <div>
-            <Label className="text-[11px]">{t("settings.mode")}</Label>
-            <div className="mt-1.5 grid grid-cols-2 gap-1">
-              <Button
-                size="sm"
-                variant={settings.autoTranslate ? "secondary" : "ghost"}
-                className="h-8 text-[11px]"
-                onClick={() => update({ autoTranslate: true })}
-              >
-                <Zap className="h-3 w-3" />
-                {t("settings.mode.auto")}
-              </Button>
-              <Button
-                size="sm"
-                variant={!settings.autoTranslate ? "secondary" : "ghost"}
-                className="h-8 text-[11px]"
-                onClick={() => update({ autoTranslate: false })}
-              >
-                <ZapOff className="h-3 w-3" />
-                {t("settings.mode.manual")}
-              </Button>
+          <div className="space-y-1.5">
+            <Label className="px-0.5 text-[11px] font-medium text-muted-foreground">
+              {t("settings.mode")}
+            </Label>
+            <div className="grid h-7 grid-cols-2 gap-0.5 rounded-full bg-foreground/[0.06] p-0.5 dark:bg-white/[0.06]">
+              {([true, false] as const).map((auto) => {
+                const on = settings.autoTranslate === auto
+                const Icon = auto ? Zap : ZapOff
+                return (
+                  <button
+                    key={String(auto)}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => update({ autoTranslate: auto })}
+                    className={cn(
+                      "relative inline-flex h-6 min-w-0 items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium whitespace-nowrap transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100",
+                      on
+                        ? "glass-raised text-foreground"
+                        : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="size-3.5 shrink-0" />
+                    <span className="truncate">
+                      {t(auto ? "settings.mode.auto" : "settings.mode.manual")}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </div>
 
-          <Separator />
-
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="qm-clipboard" className="text-[11px]">
+          <div className="flex min-h-7 items-center justify-between gap-3 px-0.5">
+            <Label htmlFor="qm-clipboard" className="text-[12px] leading-snug font-normal">
               {t("settings.clipboard.title")}
             </Label>
             <Switch
@@ -105,32 +114,32 @@ export function QuickMenu({
             />
           </div>
 
-          <Separator />
+          <div className="space-y-2 border-t border-border pt-3">
+            {outdated && (
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-8 w-full text-[12px] active:scale-[0.97]"
+                onClick={() => {
+                  setOpen(false)
+                  void openExternal(status.url)
+                }}
+              >
+                <Download className="size-3.5" />
+                {t("update.available").replace("{version}", status.latest)}
+              </Button>
+            )}
 
-          {outdated && (
             <Button
-              variant="secondary"
+              variant="default"
               size="sm"
-              className="w-full text-xs"
-              onClick={() => {
-                setOpen(false)
-                void openExternal(status.url)
-              }}
+              className="h-8 w-full text-[12px] active:scale-[0.97]"
+              onClick={openSettings}
             >
-              <Download className="h-3 w-3" />
-              {t("update.available").replace("{version}", status.latest)}
+              <SettingsIcon className="size-3.5" />
+              {t("settings.openButton")}
             </Button>
-          )}
-
-          <Button
-            variant="default"
-            size="sm"
-            className="w-full text-xs"
-            onClick={openSettings}
-          >
-            <SettingsIcon className="h-3 w-3" />
-            {t("settings.openButton")}
-          </Button>
+          </div>
         </div>
       </PopoverContent>
     </Popover>

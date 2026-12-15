@@ -71,7 +71,7 @@ export function ModelPicker({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        className="w-[360px] p-0"
+        className="w-[min(360px,calc(100vw-16px))] p-0"
         align="end"
         sideOffset={4}
       >
@@ -110,7 +110,7 @@ export function ModelPicker({
                       <span className="truncate text-xs font-medium">
                         {m.name ?? m.id}
                       </span>
-                      <span className="truncate text-[10px] text-muted-foreground">
+                      <span className="truncate text-[11px] text-muted-foreground">
                         {m.id}
                         {price && <> · {price}</>}
                       </span>

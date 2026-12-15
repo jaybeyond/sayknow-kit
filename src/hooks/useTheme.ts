@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { isTauri } from "@/lib/runtime"
 import { storage } from "@/lib/storage"
 
 export type ThemeMode = "system" | "light" | "dark"
@@ -12,6 +13,15 @@ function resolveDark(mode: ThemeMode): boolean {
 
 function apply(mode: ThemeMode) {
   document.documentElement.classList.toggle("dark", resolveDark(mode))
+  // The blur behind the glass is drawn by macOS in the window's appearance,
+  // not the page's: without this a dark app over a light system shows light
+  // frost through its dark tint.
+  if (!isTauri()) return
+  void import("@tauri-apps/api/webviewWindow")
+    .then(({ getCurrentWebviewWindow }) =>
+      getCurrentWebviewWindow().setTheme(mode === "system" ? null : mode),
+    )
+    .catch(() => {})
 }
 
 export function useTheme() {

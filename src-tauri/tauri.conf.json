@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "SayKnow Kit",
-  "version": "0.3.14",
+  "version": "0.4.0",
   "identifier": "com.sayknow.app",
   "build": {
     "frontendDist": "../dist",
@@ -29,7 +29,12 @@
         "visible": false,
         "focus": true,
         "acceptFirstMouse": true,
-        "shadow": true
+        "shadow": true,
+        "windowEffects": {
+          "effects": ["popover"],
+          "state": "active",
+          "radius": 16
+        }
       }
     ],
     "security": {

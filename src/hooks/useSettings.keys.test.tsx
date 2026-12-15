@@ -97,17 +97,86 @@ describe("popover opacity", () => {
   it("defaults prefs saved by older builds", async () => {
     localStorage.setItem("sayknow:prefs", JSON.stringify({ windowMode: "compact" }))
     const { result } = await mount()
+    expect(result.current.settings.popoverOpacity).toBe(72)
+  })
+
+  it("moves the flat popover's saved 95% default onto the glass default", async () => {
+    localStorage.setItem("sayknow:prefs", JSON.stringify({ popoverOpacity: 95 }))
+    const { result } = await mount()
+    expect(result.current.settings.popoverOpacity).toBe(72)
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem("sayknow:prefs")!).surfaceGeneration).toBe(2),
+    )
+  })
+
+  it("keeps an opacity chosen on the flat popover other than its default", async () => {
+    localStorage.setItem("sayknow:prefs", JSON.stringify({ popoverOpacity: 80 }))
+    const { result } = await mount()
+    expect(result.current.settings.popoverOpacity).toBe(80)
+  })
+
+  it("keeps 95% once it was chosen on the glass", async () => {
+    localStorage.setItem("sayknow:prefs", JSON.stringify({ popoverOpacity: 95, surfaceGeneration: 2 }))
+    const { result } = await mount()
     expect(result.current.settings.popoverOpacity).toBe(95)
   })
 
   it.each([
-    [undefined, 95],
-    ["80", 95],
-    [Number.NaN, 95],
+    [undefined, 72],
+    ["80", 72],
+    [Number.NaN, 72],
     [10, 50],
     [140, 100],
     [72.4, 72],
   ])("renders %s as %s%%", (stored, shown) => {
     expect(popoverOpacity(stored)).toBe(shown)
+  })
+})
+
+describe("surface style", () => {
+  it("keeps a saved native look and drops an unknown one", async () => {
+    localStorage.setItem("sayknow:prefs", JSON.stringify({ surfaceStyle: "native" }))
+    expect((await mount()).result.current.settings.surfaceStyle).toBe("native")
+    cleanup()
+    localStorage.setItem("sayknow:prefs", JSON.stringify({ surfaceStyle: "aqua" }))
+    expect((await mount()).result.current.settings.surfaceStyle).toBe("glass")
+  })
+})
+
+describe("point colour", () => {
+  it("keeps a saved tone and colour and drops unknown ones", async () => {
+    localStorage.setItem("sayknow:prefs", JSON.stringify({ glassTone: "custom", customAccent: "#12ab9f" }))
+    const kept = (await mount()).result.current.settings
+    expect([kept.glassTone, kept.customAccent]).toEqual(["custom", "#12ab9f"])
+    cleanup()
+    localStorage.setItem("sayknow:prefs", JSON.stringify({ glassTone: "neon", customAccent: "red" }))
+    const reset = (await mount()).result.current.settings
+    expect([reset.glassTone, reset.customAccent]).toEqual(["ember", "#e2601a"])
+  })
+})
+
+describe("auto-translate delay", () => {
+  it("keeps a listed delay and drops any other", async () => {
+    localStorage.setItem("sayknow:prefs", JSON.stringify({ autoTranslateDelay: 500 }))
+    expect((await mount()).result.current.settings.autoTranslateDelay).toBe(500)
+    cleanup()
+    localStorage.setItem("sayknow:prefs", JSON.stringify({ autoTranslateDelay: 1234 }))
+    expect((await mount()).result.current.settings.autoTranslateDelay).toBe(800)
+  })
+})
+
+describe("rewrite presets", () => {
+  it("keeps the ticked rewrites and the user's own, dropping broken or unknown ones", async () => {
+    const mine = { id: "custom-1", label: "Slack", instruction: "Write it as a Slack reply." }
+    localStorage.setItem(
+      "sayknow:prefs",
+      JSON.stringify({
+        rewritePresets: ["witty", "custom-1", "gone", "witty"],
+        customRewritePresets: [mine, { id: "custom-2", label: 3 }, { id: "polish", label: "x", instruction: "y" }],
+      }),
+    )
+    const s = (await mount()).result.current.settings
+    expect(s.customRewritePresets).toEqual([mine])
+    expect(s.rewritePresets).toEqual(["witty", "custom-1"])
   })
 })

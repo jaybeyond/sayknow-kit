@@ -205,6 +205,21 @@ describe("ClipboardPanel memos", () => {
     expect(screen.getByRole("radio", { name: "Clips" }).getAttribute("aria-checked")).toBe("true")
   })
 
+  it("keeps Korean words whole in previews but not Chinese or Japanese", () => {
+    baseEntries.push(
+      { id: "ko", text: "릴리스 노트 초안 공유하기", preview: "릴리스 노트 초안 공유하기", ts: 1_000, pinned: false, note: null, kind: "clip" },
+      { id: "zh", text: "全部删除包括置顶和便签", preview: "全部删除包括置顶和便签", ts: 1_000, pinned: false, note: null, kind: "clip" },
+    )
+    try {
+      render(<ClipboardPanel settings={settings} />)
+      const preview = (text: string) => screen.getByText((_, el) => el?.textContent === text && el.tagName === "DIV")
+      expect(preview("릴리스 노트 초안 공유하기").className).toMatch(/\bbreak-keep\b/)
+      expect(preview("全部删除包括置顶和便签").className).not.toMatch(/\bbreak-keep\b/)
+    } finally {
+      baseEntries.splice(-2)
+    }
+  })
+
   it("switches away from the clips-only view when starting a memo", () => {
     render(<ClipboardPanel settings={settings} />)
     fireEvent.click(screen.getByRole("radio", { name: "Clips" }))

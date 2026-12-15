@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import {
   ArrowUp,
+  CircleAlert,
   Check,
   Copy,
   ImagePlus,
@@ -26,7 +27,6 @@ import {
 } from "@/components/ui/popover"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { Separator } from "@/components/ui/separator"
 import { useChat } from "@/hooks/useChat"
 import type { Settings } from "@/hooks/useSettings"
 import { useT } from "@/i18n"
@@ -243,21 +243,19 @@ export function ChatPanel({ settings, update }: Props) {
       <div
         aria-hidden
         className={cn(
-          "pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-background/80 backdrop-blur-sm transition-opacity duration-150 ease-out",
+          "pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-popover backdrop-blur-md transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]",
           dragOver ? "opacity-100" : "opacity-0",
         )}
       >
-        <div className="flex items-center gap-2 rounded-full bg-background px-3 py-1.5 text-xs font-medium shadow-sm ring-1 ring-border">
+        <div className="flex items-center gap-2 rounded-full bg-background px-3 py-1.5 text-[12px] font-medium shadow-sm ring-1 ring-border">
           <ImagePlus className="h-3.5 w-3.5 text-primary" />
           {t("chat.image.dropHint")}
         </div>
       </div>
       <ImageLightbox image={preview} closeLabel={t("chat.image.closePreview")} onClose={() => setPreview(null)} />
-      {/* Top bar */}
-      <div
-        className="flex items-center gap-1 border-b bg-muted/30 px-2 py-1.5"
-        data-tauri-drag-region
-      >
+      {/* Top bar. No sheet and no rule under it: the scroller's top fade
+          already parts it from the messages. */}
+      <div className="flex items-center gap-0.5 px-2 pb-1 pt-1.5" data-tauri-drag-region>
         <ConversationsMenu
           uiLocale={settings.uiLocale}
           list={list}
@@ -266,46 +264,40 @@ export function ChatPanel({ settings, update }: Props) {
           onNew={newConversation}
           onDelete={(id) => setPendingDeleteId(id)}
         />
-        <button
-          type="button"
-          onClick={newConversation}
-          className="ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
-          title={t("chat.new")}
-        >
-          <Plus className="h-3 w-3" />
-          <span className="hidden xs:inline">{t("chat.new")}</span>
-        </button>
-        <div className="ml-2 flex-1 truncate text-xs text-muted-foreground">
+        <ToolbarButton label={t("chat.new")} onClick={newConversation}>
+          <Plus className="size-4" strokeWidth={1.75} />
+        </ToolbarButton>
+        <div className="mx-2 min-w-0 flex-1 truncate text-center text-[12px] text-muted-foreground">
           {current?.title}
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
+        <ToolbarButton
+          label={t("chat.confirmDelete")}
           onClick={handleDeleteCurrent}
           disabled={!current || messages.length === 0}
-          aria-label={t("chat.confirmDelete")}
-          title={t("chat.confirmDelete")}
         >
-          <Trash2 className="h-3.5 w-3.5" />
-        </Button>
+          <Trash2 className="size-4" strokeWidth={1.75} />
+        </ToolbarButton>
         <QuickMenu settings={settings} update={update} />
       </div>
 
-      {/* Messages */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 py-3">
+      {/* Messages. The edges fade instead of meeting a rule, so the toolbar
+          and composer float over the conversation rather than boxing it. */}
+      <div
+        ref={scrollRef}
+        className="flex-1 overflow-y-auto px-3 py-3 [mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]"
+      >
         {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center px-4 text-center">
-            <div className="mb-2 flex h-9 w-9 items-center justify-center rounded-xl bg-muted">
-              <MessageSquare className="h-4 w-4 text-muted-foreground" />
+          <div className="flex flex-col items-center px-4 pt-[12%] text-center">
+            <MessageSquare className="size-6 text-muted-foreground" strokeWidth={1.5} />
+            <div className="mt-3 text-[15px] font-semibold tracking-tight">
+              {t("chat.empty.title")}
             </div>
-            <div className="text-sm font-medium">{t("chat.empty.title")}</div>
-            <p className="mt-1 max-w-[260px] text-[11px] leading-relaxed text-muted-foreground">
+            <p className="mt-1.5 max-w-[300px] text-[12px] leading-relaxed text-muted-foreground">
               {t("chat.empty.body")}
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {messages.map((m, i) => {
               const isUser = m.role === "user"
               const isEditing = editingId === m.id
@@ -323,21 +315,21 @@ export function ChatPanel({ settings, update }: Props) {
                   )}
                 >
                   {showLabel && (
-                    <div className="px-1 text-[10px] font-medium text-muted-foreground">
+                    <div className="px-1 text-[11px] font-medium text-muted-foreground">
                       {isUser ? t("chat.you") : t("chat.assistant")}
                     </div>
                   )}
                   <div
                     className={cn(
-                      "max-w-[85%] rounded-2xl text-[13px] leading-relaxed",
+                      "text-[13px] leading-relaxed",
                       isUser
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted",
+                        ? "max-w-[80%] overflow-hidden rounded-[18px] bg-primary text-primary-foreground"
+                        : "w-full",
                       isEditing && "ring-2 ring-amber-500/40",
                     )}
                   >
                     {m.images && m.images.length > 0 && (
-                      <div className={cn("p-1", m.content && "pb-0")}>
+                      <div className={cn(isUser ? "p-1" : "max-w-[80%] px-1", m.content && "pb-0")}>
                         <MessageImages
                           images={m.images}
                           evictedLabel={t("chat.image.evicted")}
@@ -347,14 +339,21 @@ export function ChatPanel({ settings, update }: Props) {
                       </div>
                     )}
                     {m.content && (
-                      <div className="whitespace-pre-wrap px-3 py-2">{m.content}</div>
+                      <div
+                        className={cn(
+                          "whitespace-pre-wrap break-words",
+                          isUser ? "px-3 py-1.5" : "px-1 pt-0.5",
+                        )}
+                      >
+                        {m.content}
+                      </div>
                     )}
                   </div>
                   <div
                     className={cn(
                       // Reachable by keyboard focus as well as hover, and
                       // transitions opacity only so the row never reflows.
-                      "flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100 group-focus-within:opacity-100",
+                      "flex items-center gap-0.5 opacity-0 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100",
                       isUser ? "flex-row-reverse" : "flex-row",
                     )}
                   >
@@ -394,15 +393,15 @@ export function ChatPanel({ settings, update }: Props) {
             {sending && (
               <div className="flex flex-col items-start gap-1">
                 {messages[messages.length - 1]?.role !== "assistant" && (
-                  <div className="px-1 text-[10px] font-medium text-muted-foreground">
+                  <div className="px-1 text-[11px] font-medium text-muted-foreground">
                     {t("chat.assistant")}
                   </div>
                 )}
                 {activeTools.length > 0 && (
                   // Cursor can run shell commands and touch files mid-answer;
                   // naming what is running beats an opaque spinner.
-                  <div className="inline-flex items-center gap-1.5 rounded-2xl bg-muted px-3 py-1.5 text-[11px] text-muted-foreground">
-                    <Loader2 className="h-3 w-3 animate-spin" />
+                  <div className="inline-flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground">
+                    <Loader2 className="size-3 animate-spin motion-reduce:animate-none" />
                     {activeTools.join(", ")}
                   </div>
                 )}
@@ -410,12 +409,12 @@ export function ChatPanel({ settings, update }: Props) {
                   // The answer is already arriving, so show it instead of a
                   // spinner; the finished turn replaces this with the stored
                   // message.
-                  <div className="whitespace-pre-wrap rounded-2xl bg-muted px-3 py-2 text-[13px]">
+                  <div className="w-full whitespace-pre-wrap break-words px-1 pt-0.5 text-[13px] leading-relaxed">
                     {streamingText}
                   </div>
                 ) : (
                   activeTools.length === 0 && (
-                    <div className="inline-flex items-center gap-1.5 rounded-2xl bg-muted px-3 py-2 text-[13px] text-muted-foreground">
+                    <div className="inline-flex items-center px-1 pt-0.5 text-[13px] text-muted-foreground">
                       <Shimmer text={t("chat.thinking")} />
                     </div>
                   )
@@ -426,28 +425,39 @@ export function ChatPanel({ settings, update }: Props) {
         )}
       </div>
 
+      {/* Errors sit in the composer's column as a quiet inline note rather
+          than a full-bleed red band across the window. */}
       {error && (
-        <div className="flex items-start gap-1.5 border-t bg-destructive/10 px-3 py-1.5 text-[11px] text-destructive">
-          <span className="flex-1">{error}</span>
+        <div
+          role="alert"
+          className="mx-3 mb-2 flex items-start gap-2 rounded-[12px] bg-destructive/10 py-2 pl-3 pr-1.5 text-[12px] leading-snug text-destructive animate-in fade-in slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
+        >
+          <CircleAlert className="mt-px size-3.5 shrink-0" strokeWidth={1.75} />
+          <span className="min-w-0 flex-1 break-words">{error}</span>
           <button
             type="button"
             onClick={() => setError(null)}
             aria-label={t("common.close")}
-            className="shrink-0 hover:opacity-80"
+            title={t("common.close")}
+            className="-my-0.5 flex size-5 shrink-0 items-center justify-center rounded-full transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] [@media(hover:hover)]:hover:bg-destructive/15"
           >
-            <X className="h-3 w-3" />
+            <X className="size-3" />
           </button>
         </div>
       )}
 
-      <div className="border-t bg-muted/20 p-2">
+      <div className="px-3 pb-3">
         {editingId && (
-          <div className="mb-1.5 flex items-center justify-between rounded-md bg-amber-500/15 px-2 py-1 text-[10px] text-amber-700 dark:text-amber-400">
-            <span>
-              <Pencil className="mr-1 inline h-2.5 w-2.5" />
+          <div className="mb-2 flex items-center justify-between rounded-[12px] bg-amber-500/15 px-3 py-1.5 text-[12px] text-amber-700 dark:text-amber-400">
+            <span className="inline-flex items-center gap-1.5">
+              <Pencil className="size-3" />
               {t("chat.editing.title")}
             </span>
-            <button type="button" onClick={cancelEdit} className="hover:opacity-80">
+            <button
+              type="button"
+              onClick={cancelEdit}
+              className="font-medium transition-opacity duration-150 [@media(hover:hover)]:hover:opacity-80"
+            >
               {t("chat.editing.cancel")}
             </button>
           </div>
@@ -459,7 +469,7 @@ export function ChatPanel({ settings, update }: Props) {
         />
         {/* One rounded field holding the attach button, the textarea, and
             send — reads as a single control instead of three loose parts. */}
-        <div className="flex items-end gap-1 rounded-2xl border bg-background py-1 pl-1 pr-1 shadow-sm transition-[box-shadow,border-color] duration-150 ease-out focus-within:border-foreground/20 focus-within:shadow-md dark:bg-muted/40 dark:focus-within:bg-muted/60">
+        <div className="glass-sheet flex items-end gap-1 rounded-[20px] p-1 transition-[border-color,outline-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] outline-3 outline-transparent focus-within:border-ring focus-within:outline-ring/50">
           <input
             ref={fileInputRef}
             type="file"
@@ -477,14 +487,14 @@ export function ChatPanel({ settings, update }: Props) {
             variant="ghost"
             onClick={() => fileInputRef.current?.click()}
             disabled={encoding || attachments.length >= MAX_IMAGES_PER_MESSAGE}
-            className="h-8 w-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+            className="h-8 w-8 shrink-0 rounded-full text-muted-foreground duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:text-foreground"
             aria-label={t("chat.image.attach")}
             title={t("chat.image.attach")}
           >
             {encoding ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.75} />
             ) : (
-              <ImagePlus className="h-4 w-4" />
+              <ImagePlus className="size-4" strokeWidth={1.75} />
             )}
           </Button>
           <Textarea
@@ -519,7 +529,7 @@ export function ChatPanel({ settings, update }: Props) {
             // both buttons below the text's centre line on a single line.
             // When the text grows they stay anchored to the bottom, next to
             // the line being typed.
-            className="min-h-8 max-h-[140px] flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1.5 text-sm leading-5 shadow-none outline-none ring-0 focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
+            className="min-h-8 max-h-[140px] flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1.5 text-[13px] leading-5 shadow-none outline-none ring-0 focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent"
             autoFocus
           />
           {sending ? (
@@ -527,22 +537,22 @@ export function ChatPanel({ settings, update }: Props) {
               size="icon"
               variant="outline"
               onClick={stop}
-              className="h-8 w-8 shrink-0 rounded-full border-destructive/50 bg-destructive/5 text-destructive transition-transform duration-150 ease-out hover:bg-destructive/15 hover:text-destructive active:scale-95"
+              className="m-0.5 size-7 shrink-0 rounded-full border-destructive/40 bg-destructive/10 text-destructive duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 hover:bg-destructive/15 hover:text-destructive dark:bg-destructive/15"
               aria-label={t("stop")}
               title={t("stop")}
             >
-              <Square className="h-3 w-3 fill-current" />
+              <Square className="size-2.5 fill-current" />
             </Button>
           ) : (
             <Button
               size="icon"
               onClick={submit}
               disabled={!canSubmit}
-              className="h-8 w-8 shrink-0 rounded-full transition-[transform,background-color,color] duration-150 ease-out active:scale-95 disabled:bg-foreground/10 disabled:text-muted-foreground disabled:opacity-100"
+              className="m-0.5 size-7 shrink-0 rounded-full duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 disabled:bg-foreground/[0.06] disabled:text-muted-foreground/60 disabled:opacity-100"
               aria-label={t("chat.send")}
               title={t("chat.send")}
             >
-              <ArrowUp className="h-4 w-4" />
+              <ArrowUp className="size-4" strokeWidth={2.25} />
             </Button>
           )}
         </div>
@@ -583,7 +593,30 @@ function MsgActionButton({
       disabled={disabled}
       title={label}
       aria-label={label}
-      className="rounded p-1 text-muted-foreground transition hover:bg-background hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+      className="rounded-md p-1 text-muted-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:bg-accent [@media(hover:hover)]:hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      {children}
+    </button>
+  )
+}
+
+/** Icon-only toolbar button: one size, one stroke, so the row reads as a set. */
+function ToolbarButton({
+  label,
+  className,
+  children,
+  ...props
+}: React.ComponentProps<"button"> & { label: string }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      className={cn(
+        "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40 data-[state=open]:bg-accent data-[state=open]:text-foreground motion-reduce:transition-none motion-reduce:active:scale-100 [@media(hover:hover)]:hover:bg-accent [@media(hover:hover)]:hover:text-foreground",
+        className,
+      )}
+      {...props}
     >
       {children}
     </button>
@@ -611,30 +644,25 @@ function ConversationsMenu({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label={t("chat.conversations")}
-        >
-          <MessagesSquare className="h-3.5 w-3.5" />
-        </Button>
+        <ToolbarButton label={t("chat.conversations")}>
+          <MessagesSquare className="size-4" strokeWidth={1.75} />
+        </ToolbarButton>
       </PopoverTrigger>
-      <PopoverContent align="start" sideOffset={6} className="w-[320px] p-0">
+      <PopoverContent align="start" sideOffset={6} className="w-[min(300px,calc(100vw-16px))] p-1.5">
         <button
           type="button"
           onClick={() => {
             onNew()
             setOpen(false)
           }}
-          className="flex w-full items-center gap-2 border-b px-3 py-2 text-left text-xs hover:bg-accent/40"
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium text-primary-text transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:bg-accent"
         >
-          <Plus className="h-3 w-3" />
+          <Plus className="size-4" strokeWidth={1.75} />
           {t("chat.new")}
         </button>
-        <div className="max-h-[320px] overflow-y-auto">
+        <div className="mt-1 max-h-[320px] space-y-0.5 overflow-y-auto">
           {list.length === 0 ? (
-            <div className="px-3 py-8 text-center text-[11px] text-muted-foreground">
+            <div className="px-2.5 py-8 text-center text-[12px] text-muted-foreground">
               {t("chat.empty.list")}
             </div>
           ) : (
@@ -642,30 +670,28 @@ function ConversationsMenu({
               const lastMsg = c.messages[c.messages.length - 1]
               const isCurrent = c.id === currentId
               return (
-                <div
-                  key={c.id}
-                  className={cn(
-                    "group relative border-b last:border-b-0",
-                    isCurrent && "bg-accent/30",
-                  )}
-                >
+                <div key={c.id} className="group relative">
                   <button
                     type="button"
                     onClick={() => {
                       onSwitch(c.id)
                       setOpen(false)
                     }}
-                    className="flex w-full flex-col gap-0.5 px-3 py-2 pr-9 text-left hover:bg-accent/40"
+                    aria-current={isCurrent || undefined}
+                    className={cn(
+                      "flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 pr-9 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.99] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:bg-accent",
+                      isCurrent && "bg-accent",
+                    )}
                   >
-                    <div className="line-clamp-1 text-xs font-medium">
+                    <div className="line-clamp-1 text-[13px] font-medium">
                       {c.title || t("chat.untitled")}
                     </div>
                     {lastMsg && (
-                      <div className="line-clamp-1 text-[10px] text-muted-foreground">
+                      <div className="line-clamp-1 text-[12px] text-muted-foreground">
                         {lastMsg.content}
                       </div>
                     )}
-                    <div className="text-[10px] text-muted-foreground">
+                    <div className="text-[11px] tabular-nums text-muted-foreground">
                       {timeAgo(c.updatedAt)} · {c.messages.length}
                     </div>
                   </button>
@@ -675,10 +701,10 @@ function ConversationsMenu({
                       e.stopPropagation()
                       onDelete(c.id)
                     }}
-                    className="absolute right-1.5 top-2 rounded p-1 text-muted-foreground opacity-0 hover:bg-background hover:text-destructive group-hover:opacity-100"
+                    className="absolute right-1.5 top-1.5 rounded-md p-1 text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:hover:bg-background [@media(hover:hover)]:hover:text-destructive [@media(hover:none)]:opacity-100"
                     aria-label={t("history.delete")}
                   >
-                    <X className="h-3 w-3" />
+                    <X className="size-3.5" />
                   </button>
                 </div>
               )
@@ -714,19 +740,14 @@ function QuickMenu({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          aria-label={t("header.settings")}
-        >
-          <SettingsIcon className="h-3.5 w-3.5" />
-        </Button>
+        <ToolbarButton label={t("header.settings")}>
+          <SettingsIcon className="size-4" strokeWidth={1.75} />
+        </ToolbarButton>
       </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-[260px] p-3">
+      <PopoverContent align="end" sideOffset={6} className="w-[min(260px,calc(100vw-16px))] p-3">
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="qm-clipboard-chat" className="text-[11px]">
+            <Label htmlFor="qm-clipboard-chat" className="text-[13px] font-normal">
               {t("settings.clipboard.title")}
             </Label>
             <Switch
@@ -735,14 +756,13 @@ function QuickMenu({
               onCheckedChange={(v) => update({ clipboardOnHotkey: v })}
             />
           </div>
-          <Separator />
           <Button
             variant="default"
             size="sm"
-            className="w-full text-xs"
+            className="w-full text-[13px] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100"
             onClick={openSettings}
           >
-            <SettingsIcon className="h-3 w-3" />
+            <SettingsIcon className="size-3.5" strokeWidth={1.75} />
             {t("settings.openButton")}
           </Button>
         </div>

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useSlidingPill } from "@/hooks/useSlidingPill"
 import {
   Monitor,
@@ -258,13 +258,13 @@ export function ToolsPanel({ settings, active }: Props) {
         <div
           ref={toolTabsRef}
           aria-label={t("tools.tabs.label")}
-          className="relative flex min-w-0 flex-1 gap-0.5 rounded-lg bg-black/10 p-0.5 dark:bg-white/10"
+          className="relative flex h-8 min-w-0 flex-1 gap-0.5 rounded-full bg-black/10 p-0.5 dark:bg-white/10"
           role="tablist"
         >
           <span
             ref={toolPillRef}
             aria-hidden
-            className="t-pill rounded-md bg-background shadow-sm ring-1 ring-black/10 dark:bg-white/[0.12] dark:shadow-none dark:ring-white/15"
+            className="t-pill glass-raised rounded-full"
           />
           <ToolTabButton
             active={tab === "status"}
@@ -290,19 +290,19 @@ export function ToolsPanel({ settings, active }: Props) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 w-7 shrink-0 px-0 active:scale-[0.98]"
+          className="h-8 w-8 shrink-0 px-0 text-muted-foreground transition-[transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:text-foreground"
           disabled={refreshing || (tab === "mole" && moleBusy !== null)}
           onClick={() => void refreshAll()}
           title={t("tools.refresh")}
         >
-          <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+          <RefreshCw className={cn("size-4", refreshing && "animate-spin motion-reduce:animate-none")} />
         </Button>
       </div>
 
       {/* Cleanup owns its page bar and scroll area, so its bar stays attached under these tabs. */}
-      {tab === "mole" ? <MolePanel t={t} active={active} /> : <div className="min-h-0 flex-1 overflow-y-auto p-2.5" data-tools-scroll>
+      {tab === "mole" ? <MolePanel t={t} active={active} /> : <div className="min-h-0 flex-1 overflow-y-auto break-keep p-3" data-tools-scroll>
         {tab === "status" && (
-          <div className="space-y-2">
+          <div className="space-y-4">
             <SystemMetricsSection state={metrics} t={t} />
             <SpeedTestPanel t={t} />
             <ActivitySection t={t} />
@@ -310,44 +310,38 @@ export function ToolsPanel({ settings, active }: Props) {
         )}
 
         {tab === "display" && (
-          <div className="space-y-2">
-            <section className="rounded-lg border bg-muted/30 p-2.5">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium">
-                <Sun className="h-3.5 w-3.5" />
-                {t("tools.brightness.title")}
-              </div>
-              <p className="mb-2 text-[10px] leading-relaxed text-muted-foreground">
-                {t("tools.brightness.body")}
+          <section className="space-y-1.5">
+            <div className="flex items-center gap-1.5 px-3 text-[11px] font-medium text-muted-foreground">
+              <Sun aria-hidden="true" className="size-3.5" />
+              <span>{t("tools.brightness.title")}</span>
+            </div>
+
+            {error && (
+              <p className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
+                {error}
               </p>
+            )}
 
-              {error && (
-                <p className="mb-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[10px] text-destructive">
-                  {error}
-                </p>
-              )}
+            <AccessibilityNotice
+              state={accessibility}
+              needed={needsAccessibility}
+              t={t}
+            />
 
-              <AccessibilityNotice
-                state={accessibility}
-                needed={needsAccessibility}
-                t={t}
-              />
+            {loaded && displays.length === 0 && (
+              <p className="px-3 py-4 text-center text-[12px] text-muted-foreground">
+                {t("tools.brightness.none")}
+              </p>
+            )}
 
-              {loaded && displays.length === 0 && (
-                <p className="py-4 text-center text-[11px] text-muted-foreground">
-                  {t("tools.brightness.none")}
-                </p>
-              )}
-
-              {displays.length > 0 && (
+            {displays.length > 0 && (
+              <div className="glass-group">
                 <AllSlider
                   label={t("tools.brightness.all")}
                   onCommit={(v) => void applyAll(v)}
                   disabled={displays.filter((d) => d.controllable).length < 2}
                   hint={t("tools.brightness.allHint")}
                 />
-              )}
-
-              <div className="mt-1 space-y-1.5">
                 {displays.map((d) => (
                   <DisplayControl
                     key={d.id}
@@ -362,14 +356,13 @@ export function ToolsPanel({ settings, active }: Props) {
                   />
                 ))}
               </div>
-            </section>
-
-            {loaded && externalCount > 0 && (
-              <p className="px-0.5 text-[10px] leading-relaxed text-muted-foreground">
-                {t("tools.brightness.ddcNote")}
-              </p>
             )}
-          </div>
+
+            <div className="space-y-1 px-3 pt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+              <p>{t("tools.brightness.body")}</p>
+              {loaded && externalCount > 0 && <p>{t("tools.brightness.ddcNote")}</p>}
+            </div>
+          </section>
         )}
 
         {tab === "usage" && <UsagePanel settings={settings} active={active} />}
@@ -395,8 +388,8 @@ function ToolTabButton({
       className={cn(
         // A longer label in some locale must not wrap out of the 28px pill.
         // The active background is the sliding pill behind the tabs.
-        "relative z-[1] h-7 min-w-0 flex-auto truncate rounded-md px-1.5 text-[11px] font-medium transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.98]",
-        active ? "text-foreground" : "text-foreground/70 hover:bg-background/60 hover:text-foreground",
+        "relative z-[1] h-7 min-w-0 flex-auto truncate rounded-full px-2 text-[12px] font-medium transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100",
+        active ? "text-foreground" : "text-foreground/70 [@media(hover:hover)]:hover:text-foreground",
       )}
       onClick={onClick}
       role="tab"
@@ -422,12 +415,12 @@ function AccessibilityNotice({
 }) {
   if (!state || state.trusted || !needed) return null
   return (
-    <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5">
-      <div className="flex items-center gap-1.5 text-[11px] font-medium">
-        <ShieldAlert className="h-3.5 w-3.5" />
+    <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2.5">
+      <div className="flex items-center gap-1.5 text-[12px] font-medium">
+        <ShieldAlert aria-hidden="true" className="size-3.5" />
         {t("tools.brightness.axTitle")}
       </div>
-      <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+      <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
         {state.translocated
           ? t("tools.brightness.axTranslocated")
           : t("tools.brightness.axBody")}
@@ -435,16 +428,16 @@ function AccessibilityNotice({
       {/* An ad-hoc build pins the grant to this exact binary, so the entry the
           user already switched on belongs to the previous version. */}
       {!state.translocated && state.adhoc && (
-        <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+        <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">
           {t("tools.brightness.axAdhoc")}
         </p>
       )}
       {!state.translocated && (
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
           <Button
             variant="outline"
             size="sm"
-            className="h-6 px-2 text-[10px]"
+            className="h-7 px-2.5 text-[12px] active:scale-[0.97] motion-reduce:active:scale-100"
             onClick={() => void requestAccessibility()}
           >
             {t("tools.brightness.axGrant")}
@@ -455,7 +448,7 @@ function AccessibilityNotice({
             <Button
               variant="outline"
               size="sm"
-              className="h-6 px-2 text-[10px]"
+              className="h-7 px-2.5 text-[12px] active:scale-[0.97] motion-reduce:active:scale-100"
               onClick={() => void resetAccessibility()}
             >
               {t("tools.brightness.axReset")}
@@ -467,7 +460,7 @@ function AccessibilityNotice({
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 px-2 text-[10px]"
+            className="h-7 px-2.5 text-[12px] active:scale-[0.97] motion-reduce:active:scale-100"
             onClick={() => void relaunchApp()}
           >
             {t("tools.brightness.axRestart")}
@@ -478,11 +471,26 @@ function AccessibilityNotice({
   )
 }
 
-function metricLine(label: string, value: string) {
+/** A metric group's first line is its headline; the rest are quieter details.
+ *  An unavailable reading is not a value, so it never gets a value's weight. */
+function metricLine(label: string, value: string, headline: boolean, muted: boolean) {
   return (
-    <div key={label} className="flex items-baseline justify-between gap-2 text-[11px]">
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      <span className="min-w-0 text-right font-medium tabular-nums [overflow-wrap:anywhere]">{value}</span>
+    <div
+      key={label}
+      className={cn(
+        "flex items-baseline justify-between gap-3",
+        headline ? "text-[13px]" : "mt-0.5 text-[12px] text-muted-foreground",
+      )}
+    >
+      <span className={cn("shrink-0", headline ? "text-foreground" : "text-muted-foreground")}>{label}</span>
+      <span
+        className={cn(
+          "min-w-0 text-right tabular-nums [overflow-wrap:anywhere]",
+          muted ? "text-[12px] text-muted-foreground" : headline ? "font-medium" : "text-foreground/80",
+        )}
+      >
+        {value}
+      </span>
     </div>
   )
 }
@@ -572,43 +580,41 @@ function SystemMetricsSection({ state, t }: { state: ReturnType<typeof getMetric
         networkLines(snapshot.network, label),
       ]
     : []
+  const notReadings = new Set([label("unavailable"), label("temperatureUnavailable"), label("notInstalled"), label("warming")])
   return (
-    <section
-      aria-label={label("title")}
-      className="rounded-lg border bg-muted/30 p-2.5"
-    >
-      <div className="mb-1.5 flex items-center justify-between text-xs font-medium">
+    <section aria-label={label("title")} className="space-y-1.5">
+      <div className="flex items-baseline justify-between gap-2 px-3 text-[11px] font-medium text-muted-foreground">
         <span>{label("title")}</span>
-        <span aria-atomic="true" aria-live="polite" role="status" className="text-muted-foreground">
+        <span aria-atomic="true" aria-live="polite" role="status" className="font-normal">
           {statusText}
         </span>
       </div>
       {!snapshot ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="px-3 text-[12px] text-muted-foreground">
           {label(state.status === "initial_error" ? "error" : "loading")}
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-1.5 text-xs">
+        <div className="glass-group">
           {cards.map((lines) => (
-            <div key={lines[0][0]} className="rounded-md bg-background/60 px-2 py-1.5">
-              {lines.map(([k, v]) => metricLine(k, v))}
+            <div key={lines[0][0]} className="px-3 py-2.5">
+              {lines.map(([k, v], i) => metricLine(k, v, i === 0, notReadings.has(v)))}
             </div>
           ))}
         </div>
       )}
       {state.error && (
-        <div className="mt-1 flex items-center justify-between gap-2 text-xs text-destructive">
+        <div className="flex items-center justify-between gap-2 px-3 text-[12px] text-destructive">
           <span>{label("error")}: {state.error}</span>
-          <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => void refreshMetrics()}>
+          <Button variant="ghost" size="sm" className="h-7 px-2.5 text-[12px] active:scale-[0.97] motion-reduce:active:scale-100" onClick={() => void refreshMetrics()}>
             {label("retry")}
           </Button>
         </div>
       )}
       {state.listener_error && (
-        <p className="mt-1 text-xs text-muted-foreground">{label("listenerError")}</p>
+        <p className="px-3 text-[11px] text-muted-foreground">{label("listenerError")}</p>
       )}
       {seconds != null && (
-        <p className="mt-1 text-xs text-muted-foreground">{label("updated").replace("{age}", seconds)}</p>
+        <p className="px-3 text-[11px] tabular-nums text-muted-foreground">{label("updated").replace("{age}", seconds)}</p>
       )}
     </section>
   )
@@ -679,7 +685,7 @@ function graphRows(points: HistoryPoint[], t: (key: string) => string): GraphRow
 /** A fixed strip: the same box every row, newest sample on its right edge. */
 function Sparkline({ points, row }: { points: HistoryPoint[]; row: GraphRow }) {
   return (
-    <div className="h-7 min-w-0 overflow-hidden rounded bg-background/60 px-1 py-1">
+    <div className="h-7 min-w-0 overflow-hidden rounded-md bg-foreground/[0.04] px-1 py-1">
       <svg viewBox="0 0 100 24" preserveAspectRatio="none" className="block h-full w-full" aria-hidden="true">
         {row.lines.map((line, i) => (
           <path
@@ -717,16 +723,16 @@ function ProcessList({
 }) {
   const rows = processes?.state === "available" ? pick(processes) : null
   return (
-    <div className="min-w-0 rounded-md bg-background/60 px-2 py-1.5">
-      <div className="mb-1 text-[10px] text-muted-foreground">{title}</div>
+    <div className="min-w-0">
+      <div className="mb-1 text-[11px] text-muted-foreground">{title}</div>
       {rows === null ? (
-        <p className="text-[11px] text-muted-foreground">{t("tools.activity.measuring")}</p>
+        <p className="text-[12px] text-muted-foreground">{t("tools.activity.measuring")}</p>
       ) : rows.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">{t("tools.activity.none")}</p>
+        <p className="text-[12px] text-muted-foreground">{t("tools.activity.none")}</p>
       ) : (
         <ol className="space-y-0.5">
           {rows.map((p) => (
-            <li key={p.pid} className="flex items-baseline justify-between gap-2 text-[11px]">
+            <li key={p.pid} className="flex items-baseline justify-between gap-2 text-[12px]">
               <span className="min-w-0 truncate" title={p.name}>
                 {p.name}
               </span>
@@ -749,53 +755,55 @@ function ActivitySection({ t }: { t: (key: string) => string }) {
   const title = t("tools.activity.history").replace("{minutes}", String(spanMinutes(points.map((p) => p.at_ms))))
 
   return (
-    <section aria-label={title} className="space-y-2 rounded-lg border bg-muted/30 p-2.5">
-      <div className="text-xs font-medium">{title}</div>
-      {rows.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">{t("tools.activity.historyEmpty")}</p>
-      ) : (
-        // One grid for every row: label, graph and value columns line up and
-        // keep their width whatever the numbers read, so nothing shifts as
-        // "9%" becomes "100%" or the network rate grows a digit.
-        <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_5.5rem] items-center gap-x-2 gap-y-1.5 text-[11px]">
-          {rows.map((row) => (
-            <Fragment key={row.key}>
-              <span className="truncate text-muted-foreground">{row.label}</span>
-              <Sparkline points={points} row={row} />
-              <span
-                className={cn(
-                  "whitespace-nowrap text-right font-medium tabular-nums",
-                  row.value.length > 1 && "text-[10px] leading-tight",
-                )}
-              >
-                {row.value.map((v, i) => (
-                  <span key={i} className="block">
-                    {v}
-                  </span>
-                ))}
-              </span>
-            </Fragment>
-          ))}
+    <section aria-label={title} className="space-y-1.5">
+      <div className="px-3 text-[11px] font-medium text-muted-foreground">{title}</div>
+      <div className="glass-group">
+        {rows.length === 0 ? (
+          <p className="px-3 py-2.5 text-[12px] text-muted-foreground">{t("tools.activity.historyEmpty")}</p>
+        ) : (
+          // One grid for every row: label, graph and value columns line up and
+          // keep their width whatever the numbers read, so nothing shifts as
+          // "9%" becomes "100%" or the network rate grows a digit.
+          <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_5.5rem] items-center gap-x-2.5 gap-y-2 px-3 py-2.5 text-[13px]">
+            {rows.map((row) => (
+              <Fragment key={row.key}>
+                <span className="truncate text-muted-foreground">{row.label}</span>
+                <Sparkline points={points} row={row} />
+                <span
+                  className={cn(
+                    "whitespace-nowrap text-right font-medium tabular-nums",
+                    row.value.length > 1 && "text-[11px] leading-tight",
+                  )}
+                >
+                  {row.value.map((v, i) => (
+                    <span key={i} className="block">
+                      {v}
+                    </span>
+                  ))}
+                </span>
+              </Fragment>
+            ))}
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-4 px-3 py-2.5">
+          <ProcessList
+            title={t("tools.activity.topCpu")}
+            processes={processes}
+            pick={(p) => p.by_cpu}
+            // Above 100 on purpose: a process busy on several cores is.
+            format={(p) => `${p.cpu_percent.toFixed(0)}%`}
+            t={t}
+          />
+          <ProcessList
+            title={t("tools.activity.topMemory")}
+            processes={processes}
+            pick={(p) => p.by_memory}
+            format={(p) => formatBytes(p.memory_bytes)}
+            t={t}
+          />
         </div>
-      )}
-      <div className="grid grid-cols-2 gap-1.5">
-        <ProcessList
-          title={t("tools.activity.topCpu")}
-          processes={processes}
-          pick={(p) => p.by_cpu}
-          // Above 100 on purpose: a process busy on several cores is.
-          format={(p) => `${p.cpu_percent.toFixed(0)}%`}
-          t={t}
-        />
-        <ProcessList
-          title={t("tools.activity.topMemory")}
-          processes={processes}
-          pick={(p) => p.by_memory}
-          format={(p) => formatBytes(p.memory_bytes)}
-          t={t}
-        />
       </div>
-      <p className="text-[10px] leading-snug text-muted-foreground">{t("tools.activity.cpuNote")}</p>
+      <p className="px-3 text-[11px] leading-snug text-muted-foreground">{t("tools.activity.cpuNote")}</p>
     </section>
   )
 }
@@ -812,24 +820,21 @@ function AllSlider({
 }) {
   const [v, setV] = useState(100)
   return (
-    <div
-      className={cn(
-        "rounded-md border p-2",
-        disabled && "pointer-events-none opacity-40",
-      )}
-    >
-      <div className="flex items-baseline justify-between text-[11px]">
-        <span className="font-medium">{label}</span>
-        <span className="tabular-nums text-muted-foreground">{v}%</span>
+    <div className={cn("px-3 py-2.5", disabled && "pointer-events-none")}>
+      <div className={cn(disabled && "opacity-40")}>
+        <div className="flex items-baseline justify-between gap-3 text-[13px]">
+          <span className="font-medium">{label}</span>
+          <span className="tabular-nums text-muted-foreground">{v}%</span>
+        </div>
+        <Slider
+          aria-label={label}
+          value={[v]}
+          onValueChange={([n]) => setV(n)}
+          onValueCommit={([n]) => onCommit(n)}
+          className="mt-2.5"
+        />
+        <p className="mt-2 text-[11px] text-muted-foreground">{hint}</p>
       </div>
-      <Slider
-        aria-label={label}
-        value={[v]}
-        onValueChange={([n]) => setV(n)}
-        onValueCommit={([n]) => onCommit(n)}
-        className="mt-1.5"
-      />
-      <p className="mt-0.5 text-[10px] text-muted-foreground">{hint}</p>
     </div>
   )
 }
@@ -881,68 +886,51 @@ function DisplayControl({
     display.kind === "builtin" ? t("tools.brightness.builtin") : display.name
 
   return (
-    <div className="rounded-md border p-2">
-      <div className="flex items-center gap-1.5">
+    <div className="px-3 py-2.5">
+      <div className="flex min-h-7 items-center gap-1.5">
         {display.kind === "builtin" ? (
-          <Sun className="h-3 w-3 shrink-0 text-muted-foreground" />
+          <Sun aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         ) : isOn ? (
-          <Monitor className="h-3 w-3 shrink-0 text-muted-foreground" />
+          <Monitor aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
-          <MonitorOff className="h-3 w-3 shrink-0 text-muted-foreground/50" />
+          <MonitorOff aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/50" />
         )}
-        <span className="truncate text-[11px] font-medium" title={display.name}>
-          {name}
-        </span>
-        {display.is_main && (
-          <span className="rounded bg-primary/15 px-1 py-px text-[9px] font-medium text-primary">
-            {t("tools.brightness.main")}
+        {/* Badges wrap under the name rather than squeezing it out. */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className="min-w-0 max-w-full truncate text-[13px] font-medium" title={display.name}>
+            {name}
           </span>
-        )}
-        {display.kind === "external" && display.method === "gamma" && (
-          <span className="rounded bg-muted px-1 py-px text-[9px] text-muted-foreground">
-            {t("tools.brightness.softwareDim")}
-          </span>
-        )}
-        {display.kind === "external" && (
-          <span className="rounded bg-muted px-1 py-px text-[9px] text-muted-foreground">
-            {t("tools.brightness.external")}
-          </span>
-        )}
-        <span className="ml-auto tabular-nums text-[10px] text-muted-foreground">
+          {display.is_main && <Badge>{t("tools.brightness.main")}</Badge>}
+          {display.kind === "external" && display.method === "gamma" && (
+            <Badge>{t("tools.brightness.softwareDim")}</Badge>
+          )}
+          {display.kind === "external" && <Badge>{t("tools.brightness.external")}</Badge>}
+        </div>
+        <span className="shrink-0 pl-1 text-[13px] tabular-nums text-muted-foreground">
           {display.brightness === null ? "—" : `${v}%`}
         </span>
         {/* Lunar-style BlackOut: disconnect from WindowServer. Not mirroring,
             not DDC sleep. DDC panels also get luminance/contrast 0 first. */}
         {display.kind === "external" && display.power_capable && (
-          <div className="flex items-center gap-0.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              className={cn(
-                "h-5 gap-0.5 px-1 text-[8px]",
-                isOn && "bg-emerald-500/10 text-emerald-500",
-              )}
+          <div className="ml-1 flex shrink-0 items-center gap-0.5 rounded-full bg-black/10 p-0.5 dark:bg-white/10">
+            <PowerButton
+              on={isOn}
               disabled={busy}
               title={t("tools.brightness.powerOn")}
               onClick={() => void applyPower(true)}
             >
-              <Power className="h-2.5 w-2.5" />
+              <Power aria-hidden="true" className="size-3" />
               ON
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              className={cn(
-                "h-5 gap-0.5 px-1 text-[8px]",
-                !isOn && "bg-muted text-muted-foreground",
-              )}
+            </PowerButton>
+            <PowerButton
+              on={!isOn}
               disabled={busy}
               title={t("tools.brightness.powerOff")}
               onClick={() => void applyPower(false)}
             >
-              <MonitorOff className="h-2.5 w-2.5" />
+              <MonitorOff aria-hidden="true" className="size-3" />
               OFF
-            </Button>
+            </PowerButton>
           </div>
         )}
       </div>
@@ -955,13 +943,13 @@ function DisplayControl({
           min={0}
           onValueChange={([n]) => setV(n)}
           onValueCommit={([n]) => onCommit(n)}
-          className="mt-1.5"
+          className="mt-2.5"
         />
       ) : (
         // Present but not drivable at all: no backlight API and no gamma for
         // the built-in, no DDC and no gamma for an external. Say which, instead
         // of showing a dead slider that pretends to work.
-        <p className="mt-1.5 rounded bg-muted/60 px-1.5 py-1 text-[10px] leading-snug text-muted-foreground">
+        <p className="mt-1 text-[12px] leading-snug text-muted-foreground">
           {t(
             display.kind === "external"
               ? "tools.brightness.externalUnsupported"
@@ -971,5 +959,44 @@ function DisplayControl({
       )}
 
     </div>
+  )
+}
+
+function Badge({ children }: { children: string }) {
+  return (
+    <span className="shrink-0 whitespace-nowrap rounded-md bg-foreground/[0.06] px-1.5 py-px text-[11px] text-muted-foreground">
+      {children}
+    </span>
+  )
+}
+
+/** One half of the on/off pair: the current state is the lit segment. */
+function PowerButton({
+  on,
+  disabled,
+  title,
+  onClick,
+  children,
+}: {
+  on: boolean
+  disabled: boolean
+  title: string
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+      className={cn(
+        "relative flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] disabled:opacity-50 motion-reduce:active:scale-100",
+        on ? "glass-raised text-foreground" : "text-foreground/70 [@media(hover:hover)]:hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
   )
 }
