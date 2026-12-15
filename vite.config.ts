@@ -12,5 +12,10 @@ export default defineConfig({
     },
   },
   // Tests live beside the code; agent scratch dirs (.skc) are not the app's.
-  test: { include: ["src/**/*.test.{ts,tsx}"] },
+  // Node 25+ ships its own localStorage, an empty stub without
+  // --localstorage-file, and it shadows jsdom's; switch it off in the workers.
+  test: {
+    include: ["src/**/*.test.{ts,tsx}"],
+    execArgv: ["--no-experimental-webstorage"],
+  },
 })
