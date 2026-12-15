@@ -25,14 +25,9 @@ mod cursor_chat;
 
 mod system_metrics;
 mod system_monitor;
-use std::fs::OpenOptions;
-use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use keyring::Entry;
 use tauri::{
@@ -48,19 +43,6 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_positioner::{Position, WindowExt};
 
-/// Wrapper that kills the child process when dropped. Ensures OCP doesn't
-/// outlive SayKnow Kit if the app crashes / quits before the JS-side stop.
-struct OcpChild(Option<Child>);
-
-impl Drop for OcpChild {
-    fn drop(&mut self) {
-        if let Some(child) = self.0.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
 /// Global state shared between Rust handlers and JS via Tauri commands/events.
 struct AppState {
     pinned: AtomicBool,
@@ -71,7 +53,6 @@ struct AppState {
     /// one of those moments is exactly when the popover is being placed.
     /// Tracking what we asked for removes the guesswork.
     logical_width: Mutex<f64>,
-    ocp: Mutex<OcpChild>,
     /// True once the positioner plugin has cached the tray icon's geometry
     /// (set when the user first hovers / clicks the tray, or we feed it a
     /// synthetic event). `move_window(TrayCenter)` panics if this isn't set.
@@ -96,6 +77,21 @@ fn monitor_containing(point: (i32, i32), monitors: &[Rect]) -> Option<usize> {
     let (px, py) = point;
     monitors.iter().position(|&(mx, my, mw, mh)| {
         px >= mx && px < mx + mw as i32 && py >= my && py < my + mh as i32
+    })
+}
+
+/// Which display the tray icon is on. `candidates[i]` is the tray rect
+/// converted with display `i`'s scale factor; the right pairing is the one
+/// that lands inside display `i` itself.
+///
+/// The icon's centre is tested, not its corner: the status item's rect starts
+/// a few points above the top of its display (y = -1085 on a display whose
+/// top is -1080), so the corner sat on no display and every opening fell
+/// back to the positioner's guess.
+fn monitor_for_tray(candidates: &[(f64, f64, f64, f64)], monitors: &[Rect]) -> Option<usize> {
+    candidates.iter().enumerate().find_map(|(i, &(x, y, w, h))| {
+        let centre = ((x + w / 2.0).round() as i32, (y + h / 2.0).round() as i32);
+        (monitor_containing(centre, monitors) == Some(i)).then_some(i)
     })
 }
 
@@ -196,15 +192,21 @@ fn position_under_tray(app: &AppHandle, intended_logical_width: Option<f64>) -> 
     // each display's own scale factor: the correct pairing is the one whose
     // converted point lands inside that same display.
     let rects: Vec<Rect> = monitors.iter().map(logical_rect).collect();
-    let found = monitors.iter().enumerate().find(|(i, m)| {
-        let p = rect.position.to_logical::<f64>(m.scale_factor());
-        monitor_containing((p.x.round() as i32, p.y.round() as i32), &rects) == Some(*i)
-    });
+    // One candidate per display: the tray rect as that display would read it.
+    let candidates: Vec<(f64, f64, f64, f64)> = monitors
+        .iter()
+        .map(|m| {
+            let p = rect.position.to_logical::<f64>(m.scale_factor());
+            let s = rect.size.to_logical::<f64>(m.scale_factor());
+            (p.x, p.y, s.width, s.height)
+        })
+        .collect();
+    let found = monitor_for_tray(&candidates, &rects);
     // A tray rect that sits on no display at all is not a layout we can reason
     // about — it shows up briefly around startup as (0, screen_height), and
     // forcing it onto a display anyway put the window below the bottom edge.
     // Hand those to the fallback, which ends in a visibility check.
-    let Some((index, _)) = found else {
+    let Some(index) = found else {
         log::info!(
             "place: tray rect {:?} is on no display; falling back",
             rect.position
@@ -572,967 +574,6 @@ fn resize_main_window(app: AppHandle, width: f64, height: f64) -> Result<(), Str
     Ok(())
 }
 
-/// macOS GUI apps don't inherit the user's interactive shell PATH, so a
-/// `claude` installed via npm / nvm / homebrew won't be on the default
-/// PATH. Try common install locations first; if none hit, ask the user's
-/// login shell to resolve the binary (`/bin/sh -lc 'command -v claude'`).
-fn find_claude() -> Option<PathBuf> {
-    // Delegate to which_via_shell so both detection helpers share the same
-    // (more permissive) lookup path. Keeps a single source of truth for
-    // which dirs and which shells we trust on macOS.
-    which_via_shell("claude")
-}
-
-#[derive(serde::Serialize)]
-pub struct ClaudeCliInfo {
-    pub path: String,
-    pub version: String,
-}
-
-#[tauri::command(async)]
-fn detect_claude_cli() -> Result<Option<ClaudeCliInfo>, String> {
-    let Some(path) = find_claude() else { return Ok(None) };
-    // Sanity-check by asking for version. Some installs print the version on
-    // stdout, some on stderr — we don't care which, just that it runs.
-    let out = Command::new(&path)
-        .arg("--version")
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Ok(None)
-    }
-    let mut version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if version.is_empty() {
-        version = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    }
-    Ok(Some(ClaudeCliInfo {
-        path: path.to_string_lossy().into_owned(),
-        version,
-    }))
-}
-
-#[derive(serde::Deserialize)]
-pub struct ClaudeMessage {
-    pub role: String,
-    pub content: String,
-}
-
-#[derive(serde::Serialize)]
-pub struct ClaudeChatResult {
-    pub content: String,
-    pub model: String,
-}
-
-/// Calls `claude --print` with the user's prompt and returns its stdout.
-/// `messages` follows OpenAI chat shape — we serialize the conversation into
-/// a single prompt string and pull `system` out into `--append-system-prompt`.
-#[tauri::command(async)]
-fn claude_chat(
-    messages: Vec<ClaudeMessage>,
-    model: Option<String>,
-) -> Result<ClaudeChatResult, String> {
-    let path = find_claude().ok_or_else(|| "Claude CLI not found".to_string())?;
-
-    let mut system_parts: Vec<String> = Vec::new();
-    let mut convo: Vec<String> = Vec::new();
-    for m in &messages {
-        match m.role.as_str() {
-            "system" => system_parts.push(m.content.clone()),
-            "user" => convo.push(format!("User:\n{}", m.content)),
-            "assistant" => convo.push(format!("Assistant:\n{}", m.content)),
-            _ => {}
-        }
-    }
-    let prompt = convo.join("\n\n");
-    if prompt.is_empty() {
-        return Err("empty prompt".into())
-    }
-
-    let mut cmd = Command::new(&path);
-    cmd.arg("--print");
-    if let Some(m) = &model {
-        if !m.trim().is_empty() {
-            cmd.arg("--model").arg(m);
-        }
-    }
-    if !system_parts.is_empty() {
-        cmd.arg("--append-system-prompt").arg(system_parts.join("\n\n"));
-    }
-    cmd.arg(prompt);
-
-    let out = cmd.output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).into_owned();
-        let code = out.status.code().unwrap_or(-1);
-        return Err(format!("claude exited {}: {}", code, err.trim()))
-    }
-    let content = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    Ok(ClaudeChatResult {
-        content,
-        model: model.unwrap_or_default(),
-    })
-}
-
-/// Find an executable installed anywhere the user's shell would find it.
-/// macOS GUI apps don't inherit interactive PATH, so we fall back to the
-/// user's actual login shell (zsh on modern macOS), which is what sources
-/// `~/.zprofile` and the Homebrew `shellenv` block. `/bin/sh -lc` runs
-/// bash, which silently ignores zsh profile files and ends up with a
-/// stripped-down PATH that doesn't see Homebrew.
-pub(crate) fn which_via_shell(name: &str) -> Option<PathBuf> {
-    let common = [
-        format!("/opt/homebrew/bin/{name}"),
-        format!("/opt/homebrew/sbin/{name}"),
-        format!("/usr/local/bin/{name}"),
-        format!("/usr/local/sbin/{name}"),
-    ];
-    for p in &common {
-        if std::path::Path::new(p).exists() {
-            return Some(p.into())
-        }
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        for sub in [
-            format!(".npm-global/bin/{name}"),
-            format!(".local/bin/{name}"),
-            format!(".bun/bin/{name}"),
-            format!(".volta/bin/{name}"),
-            format!(".fnm/aliases/default/bin/{name}"),
-            format!(".nvm/versions/node/{name}"), // unlikely to land but harmless
-        ] {
-            let p = PathBuf::from(&home).join(sub);
-            if p.exists() {
-                return Some(p)
-            }
-        }
-    }
-
-    // Final fallback: ask the user's actual login shell (zsh by default on
-    // macOS Catalina+). $SHELL is usually empty in a GUI-launched process,
-    // so we don't trust it as the only option — we try the user's $SHELL
-    // first if set, then zsh, then sh.
-    let shells: Vec<String> = {
-        let mut v: Vec<String> = Vec::with_capacity(3);
-        if let Ok(s) = std::env::var("SHELL") {
-            if !s.is_empty() {
-                v.push(s);
-            }
-        }
-        v.push("/bin/zsh".to_string());
-        v.push("/bin/sh".to_string());
-        v
-    };
-    for shell in shells {
-        let out = Command::new(&shell)
-            .args(["-lc", &format!("command -v {name} 2>/dev/null")])
-            .output()
-            .ok();
-        if let Some(out) = out {
-            if out.status.success() {
-                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !s.is_empty() {
-                    return Some(PathBuf::from(s));
-                }
-            }
-        }
-    }
-    None
-}
-
-#[derive(serde::Serialize)]
-pub struct OcpEnv {
-    pub ocp_path: Option<String>,
-    pub npm_path: Option<String>,
-    pub claude_path: Option<String>,
-    pub node_path: Option<String>,
-    /// True when we have a `~/.sayknow-runtime/.../bin/node` that we downloaded
-    /// ourselves. Lets the UI distinguish system vs. our private runtime.
-    pub private_node_available: bool,
-    pub running: bool,
-    /// Port where OCP is actually responding (3456 by default, but the user
-    /// may have started OCP on a different port, or we may have fallen back
-    /// to one when :3456 was occupied). `None` if OCP isn't reachable.
-    pub running_port: Option<u16>,
-}
-
-fn port_open(port: u16) -> bool {
-    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
-    let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
-    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
-}
-
-/// Ports we'll consider when looking for an existing OCP instance. The
-/// default OCP port is 3456 but the user (or our own fallback) may have
-/// picked something else when that was occupied. Scanned in priority order.
-const OCP_CANDIDATE_PORTS: &[u16] = &[3456, 3457, 3458, 3459, 3460];
-
-/// Probe an HTTP service that's listening on `localhost:port` and return
-/// true if its `/v1/models` response looks like OCP — i.e. lists at least
-/// one Claude model. This lets us distinguish OCP from any other process
-/// that happens to be bound to the same port.
-fn looks_like_ocp(port: u16) -> bool {
-    let url = format!("http://127.0.0.1:{port}/v1/models");
-    let out = Command::new("curl")
-        .args(["-s", "-m", "1", &url])
-        .output()
-        .ok();
-    let Some(out) = out else { return false };
-    if !out.status.success() {
-        return false;
-    }
-    let body = String::from_utf8_lossy(&out.stdout);
-    body.contains("claude-") || body.contains("\"data\":")
-}
-
-/// Scan candidate ports + any user-supplied URL's port to find an OCP
-/// instance that's already running. Returns the first port where the
-/// `/v1/models` response looks like OCP.
-fn find_running_ocp_port(user_base_url: Option<&str>) -> Option<u16> {
-    let mut candidates: Vec<u16> = OCP_CANDIDATE_PORTS.to_vec();
-    if let Some(url) = user_base_url {
-        if let Some(p) = port_from_url(url) {
-            if !candidates.contains(&p) {
-                candidates.insert(0, p);
-            }
-        }
-    }
-    candidates.into_iter().find(|&p| port_open(p) && looks_like_ocp(p))
-}
-
-/// Pick a port we can bind ourselves: prefer 3456, then the next free in
-/// the candidate list. Returns None if every candidate is occupied.
-fn pick_free_ocp_port() -> Option<u16> {
-    for p in OCP_CANDIDATE_PORTS {
-        if !port_open(*p) {
-            return Some(*p);
-        }
-    }
-    None
-}
-
-/// Extract host port from a baseURL like "http://localhost:3457/v1".
-fn port_from_url(url: &str) -> Option<u16> {
-    let after_scheme = url.split("://").nth(1)?;
-    let host_port = after_scheme.split('/').next()?;
-    let port = host_port.split(':').nth(1)?;
-    port.parse().ok()
-}
-
-/// The user's actual login-shell `$PATH`, as zsh / bash / fish would see
-/// it after sourcing `~/.zprofile`, `~/.zshrc`, etc. macOS GUI apps inherit
-/// a stripped-down PATH that's missing Homebrew, nvm, volta, asdf, etc., so
-/// we ask the user's own shell what its PATH actually is and prepend that
-/// to OCP's install pipeline.
-pub(crate) fn login_shell_path() -> Option<String> {
-    let shell = std::env::var("SHELL")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            if std::path::Path::new("/bin/zsh").exists() {
-                Some("/bin/zsh".to_string())
-            } else {
-                None
-            }
-        })?;
-    let out = Command::new(&shell)
-        .args(["-lc", "printf %s \"$PATH\""])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() { None } else { Some(s) }
-}
-
-/// Build the PATH we'll prepend to OCP's install pipeline. Order:
-///   1. The Node bin dir we picked (so node/npm point at the right toolchain).
-///   2. Parent dirs of any other binaries `setup.mjs` needs (`claude`, `git`,
-///      `ocp`) as discovered by `which_via_shell` — fully dynamic, picks up
-///      nvm, volta, asdf, Homebrew, or any other layout.
-///   3. The user's login-shell `$PATH` so anything else they have continues
-///      to resolve normally.
-///   4. A small fixed safety net (`/opt/homebrew/bin`, `/usr/local/bin`,
-///      `/usr/bin`, `/bin`) in case all of the above failed to surface
-///      somewhere standard.
-fn ocp_pipeline_path(node_bin_dir: &Path) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    let mut push_dedup = |p: String| {
-        if !p.is_empty() && !parts.contains(&p) {
-            parts.push(p);
-        }
-    };
-
-    push_dedup(node_bin_dir.to_string_lossy().into_owned());
-
-    for tool in ["claude", "git", "ocp", "node", "npm"] {
-        if let Some(found) = which_via_shell(tool) {
-            if let Some(parent) = found.parent() {
-                push_dedup(parent.to_string_lossy().into_owned());
-            }
-        }
-    }
-
-    if let Some(p) = login_shell_path() {
-        for seg in p.split(':') {
-            push_dedup(seg.to_string());
-        }
-    }
-
-    for fallback in [
-        "/opt/homebrew/bin",
-        "/opt/homebrew/sbin",
-        "/usr/local/bin",
-        "/usr/local/sbin",
-        "/usr/bin",
-        "/bin",
-        "/usr/sbin",
-        "/sbin",
-    ] {
-        push_dedup(fallback.to_string());
-    }
-
-    parts.join(":")
-}
-
-/// macOS uid — needed for `launchctl bootout/enable gui/<uid>/<label>`.
-/// `id -u` is universally available; avoids pulling in libc explicitly.
-fn current_uid() -> String {
-    Command::new("id")
-        .arg("-u")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "501".to_string())
-}
-
-fn ocp_log_path() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .ok()
-        .map(|home| PathBuf::from(home).join(".ocp/logs/proxy.log"))
-}
-
-fn append_ocp_log(line: &str) {
-    let Some(path) = ocp_log_path() else { return };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{line}");
-    }
-}
-
-fn tail_ocp_log(lines: usize) -> String {
-    let Some(path) = ocp_log_path() else { return String::new() };
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return String::new();
-    };
-    let mut tail: Vec<&str> = raw.lines().rev().take(lines).collect();
-    tail.reverse();
-    tail.join("\n")
-}
-
-fn emit_and_persist_ocp_log(app: &AppHandle, line: impl AsRef<str>) {
-    let line = line.as_ref();
-    append_ocp_log(line);
-    let _ = app.emit("ocp:log", line.to_string());
-}
-
-#[cfg(target_os = "windows")]
-fn exe_name(name: &str) -> String {
-    format!("{name}.exe")
-}
-
-#[cfg(not(target_os = "windows"))]
-fn exe_name(name: &str) -> String {
-    name.to_string()
-}
-
-fn bootout_ocp_service() {
-    #[cfg(target_os = "macos")]
-    {
-        let uid = current_uid();
-        let _ = Command::new("launchctl")
-            .arg("bootout")
-            .arg(format!("gui/{uid}/dev.ocp.proxy"))
-            .output();
-    }
-}
-
-// ───────── Private Node.js runtime ─────────
-// Downloaded under ~/.sayknow-runtime/ when the user doesn't have a system
-// Node. No sudo, no global PATH changes — we just point `start_ocp`'s shell
-// at our private bin directory.
-
-/// Bundled Node.js runtime that SayKnow Kit downloads when the user's system
-/// Node is too old (or missing). Node 24 LTS "Krypton" is what OCP's
-/// `node:sqlite` import actually expects — node:sqlite was promoted out
-/// of experimental in the 23.x → 24.x window, so this version runs
-/// server.mjs without needing any feature flags.
-const NODE_VERSION: &str = "v24.15.0";
-/// Minimum system Node version we'll trust. OCP needs the `node:sqlite`
-/// built-in, which arrived behind `--experimental-sqlite` in 22.5. Older
-/// versions (18.x, 20.x — the typical macOS LTS minimum) get our bundled
-/// runtime instead, automatically.
-const MIN_NODE_MAJOR: u64 = 22;
-const MIN_NODE_MINOR: u64 = 5;
-
-fn runtime_dir() -> Result<PathBuf, String> {
-    let home = std::env::var("HOME").map_err(|_| "HOME not set".to_string())?;
-    Ok(PathBuf::from(home).join(".sayknow-runtime"))
-}
-
-fn node_subdir() -> &'static str {
-    // Must match NODE_VERSION exactly — Node's tarballs unpack into a
-    // directory named after the version+platform combo. Keep in sync.
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    { "node-v24.15.0-darwin-arm64" }
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    { "node-v24.15.0-darwin-x64" }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    { "node-v24.15.0-linux-x64" }
-    #[cfg(target_os = "windows")]
-    { "node-v24.15.0-win-x64" }
-}
-
-fn node_archive_url() -> String {
-    let base = node_subdir();
-    #[cfg(not(target_os = "windows"))]
-    return format!("https://nodejs.org/dist/{NODE_VERSION}/{base}.tar.gz");
-    #[cfg(target_os = "windows")]
-    return format!("https://nodejs.org/dist/{NODE_VERSION}/{base}.zip");
-}
-
-fn private_node_bin_dir() -> Result<PathBuf, String> {
-    Ok(runtime_dir()?.join(node_subdir()).join("bin"))
-}
-
-fn parse_node_version(s: &str) -> Option<(u64, u64, u64)> {
-    let trimmed = s.trim().trim_start_matches('v');
-    let mut parts = trimmed.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next().unwrap_or("0").parse().ok()?;
-    Some((major, minor, patch))
-}
-
-fn node_version_supported(bin_dir: &Path) -> bool {
-    let node = bin_dir.join(exe_name("node"));
-    if !node.exists() {
-        return false;
-    }
-    let Ok(out) = Command::new(&node).arg("-v").output() else {
-        return false;
-    };
-    if !out.status.success() {
-        return false;
-    }
-    let version = String::from_utf8_lossy(&out.stdout);
-    let Some((major, minor, _patch)) = parse_node_version(&version) else {
-        return false;
-    };
-    major > MIN_NODE_MAJOR || (major == MIN_NODE_MAJOR && minor >= MIN_NODE_MINOR)
-}
-
-/// Effective bin dir that contains `node` / `npm` for our OCP shell pipeline.
-/// Prefers the user's system Node only when it is new enough for OCP
-/// (>=22.5); falls back to `~/.sayknow-runtime/.../bin` otherwise. This is
-/// important because many Macs have Node 18/20 installed; `setup.mjs` can
-/// still write the plist with that old Node, but `server.mjs` then exits
-/// immediately and :3456 never opens.
-fn effective_node_bin_dir() -> Option<PathBuf> {
-    if let Some(p) = which_via_shell("node") {
-        if let Some(d) = p.parent() {
-            let d = d.to_path_buf();
-            if node_version_supported(&d) {
-                return Some(d);
-            }
-        }
-    }
-    let priv_dir = private_node_bin_dir().ok()?;
-    if node_version_supported(&priv_dir) {
-        Some(priv_dir)
-    } else {
-        None
-    }
-}
-
-/// Download + extract the official Node.js tarball into ~/.sayknow-runtime/.
-/// Uses the OS-bundled `curl` and `tar` so we don't need new Rust deps.
-fn install_node_runtime_inner(app: &AppHandle) -> Result<PathBuf, String> {
-    let bin_dir = private_node_bin_dir()?;
-    if bin_dir.join("node").exists() {
-        return Ok(bin_dir);
-    }
-    let dir = runtime_dir()?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-
-    // Clean up any older bundled Node we don't reference anymore. Keeps the
-    // ~/.sayknow-runtime/ directory from accumulating dead versions across
-    // SayKnow Kit upgrades.
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        let current = node_subdir();
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_s = name.to_string_lossy();
-            if name_s.starts_with("node-v") && name_s.as_ref() != current {
-                let _ = app.emit(
-                    "ocp:log",
-                    format!("    Removing old Node runtime: {name_s}"),
-                );
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
-    }
-
-    let url = node_archive_url();
-    let archive_path = dir.join("node-archive.tar.gz");
-
-    let _ = app.emit(
-        "ocp:log",
-        format!("Downloading Node.js {NODE_VERSION} (~50 MB)…"),
-    );
-    let _ = app.emit("ocp:log", format!("  {url}"));
-    let curl_status = Command::new("curl")
-        .args(["-fL", "--retry", "2", "--show-error", "--silent", "-o"])
-        .arg(&archive_path)
-        .arg(&url)
-        .status()
-        .map_err(|e| format!("curl spawn failed: {e}"))?;
-    if !curl_status.success() {
-        return Err(format!(
-            "curl exited {} downloading Node",
-            curl_status.code().unwrap_or(-1)
-        ));
-    }
-
-    let _ = app.emit("ocp:log", "Extracting Node runtime…");
-    let tar_status = Command::new("tar")
-        .arg("-xzf")
-        .arg(&archive_path)
-        .arg("-C")
-        .arg(&dir)
-        .status()
-        .map_err(|e| format!("tar spawn failed: {e}"))?;
-    if !tar_status.success() {
-        return Err(format!(
-            "tar exited {} extracting Node",
-            tar_status.code().unwrap_or(-1)
-        ));
-    }
-    let _ = std::fs::remove_file(&archive_path);
-
-    if !bin_dir.join("node").exists() {
-        return Err("Node extracted but binary not found at expected path".to_string());
-    }
-    let _ = app.emit("ocp:log", format!("Node runtime ready: {}", bin_dir.display()));
-    Ok(bin_dir)
-}
-
-/// `npm i -g @anthropic-ai/claude-code` using whichever npm is in
-/// `node_bin_dir`. With a private Node this installs to the private prefix
-/// (no sudo); with the system Node this hits the user's global npm.
-fn install_claude_cli_inner(app: &AppHandle, node_bin_dir: &Path) -> Result<(), String> {
-    if which_via_shell("claude").is_some() {
-        return Ok(());
-    }
-    let local_claude = node_bin_dir.join("claude");
-    if local_claude.exists() {
-        return Ok(());
-    }
-    let npm = node_bin_dir.join("npm");
-    if !npm.exists() {
-        return Err(format!("npm not found at {}", npm.display()));
-    }
-    let _ = app.emit("ocp:log", "Installing Claude CLI via npm…");
-
-    let mut child = Command::new(&npm)
-        .args(["install", "-g", "@anthropic-ai/claude-code", "--no-audit", "--no-fund"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("npm spawn failed: {e}"))?;
-    if let Some(stdout) = child.stdout.take() {
-        let a = app.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let _ = a.emit("ocp:log", line);
-            }
-        });
-    }
-    if let Some(stderr) = child.stderr.take() {
-        let a = app.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let _ = a.emit("ocp:log", line);
-            }
-        });
-    }
-    let status = child.wait().map_err(|e| format!("npm wait: {e}"))?;
-    if !status.success() {
-        return Err(format!(
-            "npm install Claude CLI exited {}",
-            status.code().unwrap_or(-1)
-        ));
-    }
-    Ok(())
-}
-
-#[tauri::command(async)]
-fn install_node_runtime(app: AppHandle) -> Result<String, String> {
-    let p = install_node_runtime_inner(&app)?;
-    Ok(p.to_string_lossy().into_owned())
-}
-
-#[tauri::command(async)]
-fn detect_ocp_env(base_url: Option<String>) -> OcpEnv {
-    let priv_node = private_node_bin_dir().ok().and_then(|d| {
-        let p = d.join("node");
-        if p.exists() {
-            Some(p.to_string_lossy().into_owned())
-        } else {
-            None
-        }
-    });
-    let sys_node = which_via_shell("node").map(|p| p.to_string_lossy().into_owned());
-    // Scan known OCP ports plus whatever the user has configured. We don't
-    // assume 3456 — any candidate that responds with a Claude-flavored
-    // `/v1/models` answer counts. This way SayKnow Kit connects to OCP whether
-    // the user (or another tool) started it on 3456, 3457, or wherever.
-    let running_port = find_running_ocp_port(base_url.as_deref());
-    OcpEnv {
-        ocp_path: which_via_shell("ocp")
-            .or_else(cloned_ocp_cli_path)
-            .map(|p| p.to_string_lossy().into_owned()),
-        npm_path: which_via_shell("npm").map(|p| p.to_string_lossy().into_owned()),
-        claude_path: which_via_shell("claude").map(|p| p.to_string_lossy().into_owned()),
-        node_path: sys_node.or_else(|| priv_node.clone()),
-        private_node_available: priv_node.is_some(),
-        running: running_port.is_some(),
-        running_port,
-    }
-}
-
-/// OCP isn't an npm package — it's a git repo with `node setup.mjs` as the
-/// installer (which also registers a macOS launchd service so OCP keeps
-/// running across reboots without our process). We clone into a known
-/// directory under $HOME so re-runs can do a fast `git pull` instead.
-fn ocp_dir() -> Result<String, String> {
-    let home = std::env::var("HOME").map_err(|_| "HOME not set".to_string())?;
-    Ok(format!("{home}/.sayknow-ocp"))
-}
-
-fn cloned_ocp_cli_path() -> Option<PathBuf> {
-    let dir = ocp_dir().ok()?;
-    let p = PathBuf::from(dir).join(exe_name("ocp"));
-    if p.exists() { Some(p) } else { None }
-}
-
-/// Last-resort OCP runner. On some machines `setup.mjs` successfully writes
-/// and loads the launchd plist but the service never binds before the
-/// installer's health check (or launchd is disabled/broken for the user
-/// domain). In that case, keep OCP alive as a SayKnow Kit child process instead
-/// of leaving the user stuck at "setup exited 1".
-fn start_ocp_direct(
-    app: &AppHandle,
-    state: &AppState,
-    node_bin_dir: &Path,
-    reason: &str,
-) -> Result<(), String> {
-    let dir = PathBuf::from(ocp_dir()?);
-    let server = dir.join("server.mjs");
-    if !server.exists() {
-        return Err(format!("OCP server not found at {}", server.display()));
-    }
-
-    let node = node_bin_dir.join(exe_name("node"));
-    if !node.exists() {
-        return Err(format!("node not found at {}", node.display()));
-    }
-
-    emit_and_persist_ocp_log(app, format!("Spawning OCP server ({reason})"));
-
-    // Clean any old launchd service from previous SayKnow Kit versions so it
-    // can't fight us for the port. Harmless when no service exists.
-    bootout_ocp_service();
-
-    // Pick a port that's actually free. Prefer 3456 (OCP's default), then
-    // fall back through OCP_CANDIDATE_PORTS. If the user already has an
-    // OCP responding on one of those ports we'd have returned earlier from
-    // start_ocp; getting here means none of them was OCP.
-    let port = match pick_free_ocp_port() {
-        Some(p) => p,
-        None => {
-            return Err(
-                "All candidate OCP ports (3456-3460) are occupied by non-OCP processes."
-                    .to_string(),
-            );
-        }
-    };
-    emit_and_persist_ocp_log(app, format!("Using port {port} for OCP"));
-
-    let mut cmd = Command::new(&node);
-    // `node:sqlite` is a Node 22.5+ built-in but is only available behind
-    // `--experimental-sqlite` until at least 22.x; OCP's server.mjs imports
-    // it eagerly and would crash on startup without the flag. Newer Node
-    // builds just print a deprecation note for the flag (harmless).
-    cmd.arg("--experimental-sqlite")
-        .arg(&server)
-        .current_dir(&dir)
-        .env("PATH", ocp_pipeline_path(node_bin_dir))
-        .env("CLAUDE_PROXY_PORT", port.to_string())
-        .env("CLAUDE_BIND", "127.0.0.1")
-        .env("CLAUDE_AUTH_MODE", "none")
-        .env("DISABLE_AUTOUPDATER", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null());
-
-    if let Some(claude) = find_claude() {
-        cmd.env("CLAUDE_BIN", claude);
-    }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to start OCP directly: {e}"))?;
-
-    if let Some(stdout) = child.stdout.take() {
-        let a = app.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                emit_and_persist_ocp_log(&a, line);
-            }
-        });
-    }
-    if let Some(stderr) = child.stderr.take() {
-        let a = app.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                emit_and_persist_ocp_log(&a, line);
-            }
-        });
-    }
-
-    {
-        let mut guard = state.ocp.lock().map_err(|e| e.to_string())?;
-        // Drop any previous direct child before replacing it.
-        guard.0 = Some(child);
-    }
-
-    for _ in 0..100 {
-        if port_open(port) && looks_like_ocp(port) {
-            let _ = app.emit("ocp:port", port);
-            let _ = app.emit("ocp:status", "ready");
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(200));
-    }
-
-    if let Ok(mut guard) = state.ocp.lock() {
-        guard.0 = None;
-    }
-
-    let tail = tail_ocp_log(60);
-    Err(if tail.is_empty() {
-        format!("OCP direct start failed: :{port} did not open after 20s")
-    } else {
-        format!(
-            "OCP direct start failed: :{port} did not open after 20s\n\nRecent ~/.ocp/logs/proxy.log:\n{tail}"
-        )
-    })
-}
-
-#[tauri::command(async)]
-fn install_ocp() -> Result<String, String> {
-    // Kept for backward compatibility — delegates to the same install flow
-    // ensure_ocp uses. Returns the directory we installed into.
-    ocp_dir()
-}
-
-/// Install/upgrade the OCP repo and dependencies, then spawn `node server.mjs`
-/// directly as a SayKnow Kit child process. setup.mjs and launchd are deliberately
-/// bypassed — setup.mjs's 5-second health check kept failing, and launchd-
-/// spawned servers were flaky across user environments. Direct spawn is much
-/// more reliable and lets us stream logs straight to the UI.
-///
-/// The child is parked in AppState.ocp (Drop kills it), so OCP cleanly stops
-/// when SayKnow Kit quits.
-#[tauri::command(async)]
-fn start_ocp(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
-    eprintln!("[sayknow] start_ocp invoked");
-    let _ = app.emit("ocp:log", "▶ Starting OCP setup…");
-
-    // Already running — could be on 3456, or any other port if the user
-    // started OCP themselves with a custom port. Scan candidates.
-    if let Some(port) = find_running_ocp_port(None) {
-        let _ = app.emit("ocp:log", format!("✓ OCP already responding on :{port} — using it"));
-        let _ = app.emit("ocp:port", port);
-        let _ = app.emit("ocp:status", "ready");
-        return Ok(());
-    }
-
-    // ── Step 1: git ────────────────────────────────────────────────────────
-    let _ = app.emit("ocp:log", "[1/5] Checking git…");
-    if which_via_shell("git").is_none() {
-        return Err("git is not installed (try: xcode-select --install)".to_string())
-    }
-
-    // ── Step 2: Node (system or downloaded under ~/.sayknow-runtime/) ──────
-    let _ = app.emit("ocp:log", "[2/5] Checking Node.js…");
-    let node_bin_dir = match effective_node_bin_dir() {
-        Some(d) => {
-            let _ = app.emit("ocp:log", format!("    ✓ found Node at {}", d.display()));
-            d
-        }
-        None => {
-            let _ = app.emit("ocp:status", "installing");
-            let _ = app.emit("ocp:log", "    Node not found — downloading…");
-            install_node_runtime_inner(&app)?
-        }
-    };
-
-    // ── Step 3: Claude CLI ────────────────────────────────────────────────
-    let _ = app.emit("ocp:log", "[3/5] Checking Claude CLI…");
-    install_claude_cli_inner(&app, &node_bin_dir)?;
-    let _ = app.emit("ocp:log", "    ✓ Claude CLI ready");
-
-    // ── Step 4: clone or update the OCP repo ──────────────────────────────
-    let _ = app.emit("ocp:status", "installing");
-    let dir = ocp_dir()?;
-    let dir_p = std::path::Path::new(&dir);
-    let already_cloned = dir_p.join("server.mjs").exists();
-    let prefix_path = ocp_pipeline_path(&node_bin_dir);
-
-    let clone_cmd = if already_cloned {
-        let _ = app.emit("ocp:log", "[4/5] Updating OCP repo…");
-        format!(
-            "export PATH=\"{prefix_path}\" && cd '{dir}' && git pull --rebase --autostash 2>&1 | tail -3 && ([ -d node_modules ] || npm install --no-audit --no-fund 2>&1 | tail -10)",
-        )
-    } else {
-        let _ = app.emit("ocp:log", "[4/5] Cloning OCP repo + npm install…");
-        format!(
-            "export PATH=\"{prefix_path}\" && \
-             mkdir -p '{dir}' && \
-             git clone --depth 1 https://github.com/dtzp555-max/ocp.git '{dir}' 2>&1 | tail -5 && \
-             cd '{dir}' && \
-             ([ -d node_modules ] || npm install --no-audit --no-fund 2>&1 | tail -10)",
-        )
-    };
-
-    let shell = std::env::var("SHELL")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            if std::path::Path::new("/bin/zsh").exists() {
-                "/bin/zsh".to_string()
-            } else {
-                "/bin/sh".to_string()
-            }
-        });
-    let mut child = Command::new(&shell)
-        .args(["-lc", &clone_cmd])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("failed to spawn shell: {e}"))?;
-
-    if let Some(stdout) = child.stdout.take() {
-        let app = app.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let _ = app.emit("ocp:log", format!("    {line}"));
-            }
-        });
-    }
-    if let Some(stderr) = child.stderr.take() {
-        let app = app.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let _ = app.emit("ocp:log", format!("    {line}"));
-            }
-        });
-    }
-    let status = child.wait().map_err(|e| format!("waiting for clone/install: {e}"))?;
-    if !status.success() {
-        return Err(format!(
-            "Clone / npm install failed (exit {})",
-            status.code().unwrap_or(-1),
-        ));
-    }
-
-    // ── Step 5: spawn server.mjs directly ─────────────────────────────────
-    let _ = app.emit("ocp:log", "[5/5] Starting OCP server (node server.mjs)…");
-    let _ = app.emit("ocp:status", "starting");
-    start_ocp_direct(&app, &state, &node_bin_dir, "direct spawn (skip setup.mjs/launchd)").map_err(|err| {
-        let tail = tail_ocp_log(60);
-        if tail.is_empty() {
-            err
-        } else {
-            format!("{err}\n\nRecent ~/.ocp/logs/proxy.log:\n{tail}")
-        }
-    })
-}
-
-#[tauri::command(async)]
-fn stop_ocp(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
-    let mut guard = state.ocp.lock().map_err(|e| e.to_string())?;
-    guard.0 = None; // Drop kills it
-    bootout_ocp_service();
-    let _ = app.emit("ocp:status", "disconnected");
-    Ok(())
-}
-
-/// Stop OCP cleanly so the user disconnects from it without nuking the
-/// install. We bootout the launchd service (server stops listening on
-/// :3456) and that's it — we keep the plist file AND the cloned OCP repo
-/// so a later sign-in just needs to re-bootstrap the same plist (fast,
-/// no git/npm steps needed). For a full wipe the user can call
-/// `uninstall_ocp` explicitly.
-#[tauri::command(async)]
-fn disconnect_ocp(app: AppHandle) -> Result<(), String> {
-    let _ = app.emit("ocp:log", "Stopping OCP daemon…");
-
-    bootout_ocp_service();
-
-    let _ = app.emit("ocp:status", "disconnected");
-    let _ = app.emit("ocp:log", "OCP daemon stopped.");
-    Ok(())
-}
-
-/// Full wipe: stop the daemon, remove its launchd plist (so it stops auto-
-/// starting on login), and rm-rf the cloned repo. The user-facing
-/// "uninstall OCP" button calls this; ordinary sign-out does not.
-#[tauri::command(async)]
-fn uninstall_ocp(app: AppHandle) -> Result<(), String> {
-    let home = match std::env::var("HOME") {
-        Ok(h) => h,
-        Err(_) => return Ok(()),
-    };
-    let plist = PathBuf::from(&home).join("Library/LaunchAgents/dev.ocp.proxy.plist");
-    let dir = PathBuf::from(&home).join(".sayknow-ocp");
-
-    let _ = app.emit("ocp:log", "Uninstalling OCP…");
-
-    let uid = current_uid();
-    let _ = Command::new("launchctl")
-        .arg("bootout")
-        .arg(format!("gui/{uid}/dev.ocp.proxy"))
-        .output();
-    if plist.exists() {
-        let _ = std::fs::remove_file(&plist);
-    }
-    if dir.exists() {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    let _ = app.emit("ocp:status", "uninstalled");
-    let _ = app.emit("ocp:log", "OCP uninstalled.");
-    Ok(())
-}
-
 /// Update the tray icon's hover tooltip. Same rationale as the quit label:
 /// the builder can only bake in a locale-neutral default, so React pushes
 /// the resolved i18n string once the WebView is up.
@@ -1644,6 +685,15 @@ fn open_settings(app: AppHandle, section: Option<String>) -> Result<(), String> 
     .inner_size(820.0, 580.0)
     .min_inner_size(720.0, 500.0)
     .resizable(true)
+    // Glass, like the popover: the window server blurs what is behind the
+    // window and the page tints it. Transparency is what lets it through.
+    .transparent(true)
+    .effects(
+        tauri::window::EffectsBuilder::new()
+            .effect(tauri::window::Effect::UnderWindowBackground)
+            .state(tauri::window::EffectState::FollowsWindowActiveState)
+            .build(),
+    )
     .build()
     .map_err(|e| e.to_string())?;
     bring_settings_to_active_space(&settings);
@@ -1965,10 +1015,53 @@ fn pointer_anchor() -> Option<(Rect, Rect)> {
     })
 }
 
+/// The icon's centre when the pointer is on it, else the pointer.
+///
+/// Anchoring to the raw pointer shifted the popover by however far into the
+/// 34-point icon the click landed — up to ~36 points between two clicks. The
+/// pointer stays the fallback because, with a menu bar on every display, the
+/// tray may report the icon on a display other than the one clicked.
+fn snap_anchor_x(pointer_x: i32, tray: (f64, f64, f64, f64), monitor: Rect) -> i32 {
+    let (tx, ty, tw, th) = tray;
+    let (_, my, _, mh) = monitor;
+    let centre_y = ty + th / 2.0;
+    let on_this_display = centre_y >= my as f64 && centre_y < (my + mh as i32) as f64;
+    let under_pointer = (pointer_x as f64) >= tx - 4.0 && (pointer_x as f64) <= tx + tw + 4.0;
+    if on_this_display && under_pointer {
+        (tx + tw / 2.0).round() as i32
+    } else {
+        pointer_x
+    }
+}
+
 /// Capture the pointer before activation can change the active screen.
 #[cfg(target_os = "macos")]
 fn capture_popover_anchor(app: &AppHandle) {
-    *app.state::<AppState>().popover_anchor.lock().unwrap() = pointer_anchor();
+    let anchor = pointer_anchor().map(|(mut anchor, monitor)| {
+        if let Some(tray) = tray_rect_on(app, monitor) {
+            let snapped = snap_anchor_x(anchor.0, tray, monitor);
+            log::info!("anchor: pointer_x={} tray={tray:?} -> x={snapped}", anchor.0);
+            anchor.0 = snapped;
+        }
+        (anchor, monitor)
+    });
+    *app.state::<AppState>().popover_anchor.lock().unwrap() = anchor;
+}
+
+/// The tray icon's rect in logical points, read with the scale of `monitor`
+/// (the clicked display, in logical points).
+#[cfg(target_os = "macos")]
+fn tray_rect_on(app: &AppHandle, monitor: Rect) -> Option<(f64, f64, f64, f64)> {
+    let rect = app.tray_by_id("sayknow-tray")?.rect().ok()??;
+    let win = app.get_webview_window("main")?;
+    let scale = win.available_monitors().ok()?.iter().find_map(|m| {
+        let p = m.position().to_logical::<f64>(m.scale_factor());
+        (p.x.round() as i32 == monitor.0 && p.y.round() as i32 == monitor.1)
+            .then(|| m.scale_factor())
+    })?;
+    let p = rect.position.to_logical::<f64>(scale);
+    let s = rect.size.to_logical::<f64>(scale);
+    Some((p.x, p.y, s.width, s.height))
 }
 
 /// Whether the popover is on a display other than the one under the pointer.
@@ -2017,6 +1110,36 @@ fn toggle_window(app: &AppHandle, source: &str) {
     // visible now" signal the webview gets, because this window does not
     // always become key.
     let _ = app.emit("sayknow:open", source);
+}
+
+/// Put the popover back after something outside the app took focus and the
+/// blur handler hid it — Control Center, for the built-in backlight.
+///
+/// A bare `show()` left the window wherever AppKit had it, which after the
+/// hide is not under the tray, and never told the webview it was visible
+/// again. This repeats the toggle's placement with the anchor captured when
+/// the popover was opened: the pointer now sits on the slider, not the icon,
+/// so it is deliberately not captured again.
+pub(crate) fn restore_popover(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(win) = handle.get_webview_window("main") else {
+            return;
+        };
+        let state = handle.state::<AppState>();
+        // Still up (pinned, or the blur had not fired): leave it where it is.
+        if state.popover_open.load(Ordering::Relaxed) {
+            raise_popover(&win);
+            return;
+        }
+        // A blur still waiting to hide the old opening must not hide this one.
+        state.shown_at.store(now_ms(), Ordering::Relaxed);
+        safe_move_to_tray(&handle);
+        raise_popover(&win);
+        safe_move_to_tray(&handle);
+        state.popover_open.store(true, Ordering::Relaxed);
+        let _ = handle.emit("sayknow:open", "restore");
+    });
 }
 
 /// A panel shortcut shows the popover already on its panel. When the popover
@@ -2267,7 +1390,6 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(AppState {
             pinned: AtomicBool::new(false),
-            ocp: Mutex::new(OcpChild(None)),
             tray_positioned: AtomicBool::new(false),
             logical_width: Mutex::new(480.0),
             shown_at: AtomicI64::new(0),
@@ -2300,15 +1422,6 @@ pub fn run() {
             quit_app,
             set_tray_tooltip,
             set_tray_quit_label,
-            detect_claude_cli,
-            claude_chat,
-            detect_ocp_env,
-            install_ocp,
-            install_node_runtime,
-            start_ocp,
-            stop_ocp,
-            disconnect_ocp,
-            uninstall_ocp,
             clipboard::get_clipboard_history,
             clipboard::set_clipboard_text,
             clipboard::delete_clipboard_entry,
@@ -2574,10 +1687,47 @@ pub fn run() {
 #[cfg(test)]
 mod window_placement_tests {
     use super::{
-        is_offscreen, is_on_other_display, monitor_containing, overlap_area, should_hide_after_blur,
+        is_offscreen, is_on_other_display, monitor_containing, monitor_for_tray, overlap_area,
+        should_hide_after_blur, snap_anchor_x,
         should_show_quit_menu, tray_anchored_origin, tray_fallback_origin, tray_quit_label, Rect,
         TRAY_QUIT_LABEL, TRAY_QUIT_LABEL_DEFAULT, TRAY_SECONDARY_ECHO_MS,
     };
+
+    #[test]
+    fn clicks_anywhere_on_the_icon_open_the_popover_in_one_place() {
+        let lg = (-2560, -1080, 2560, 1080);
+        let icon = (-455.0, -1083.0, 34.0, 30.0);
+        // The pointer x values the log recorded across clicks on one icon.
+        for x in [-455, -436, -423, -422, -419] {
+            assert_eq!(snap_anchor_x(x, icon, lg), -438);
+        }
+        // Icon reported on another display, or the pointer is off it: the
+        // pointer is all there is to go on.
+        assert_eq!(snap_anchor_x(-436, (1497.0, -1085.0, 34.0, 30.0), lg), -436);
+        assert_eq!(snap_anchor_x(-300, icon, lg), -300);
+        let builtin = (0, 0, 1728, 1117);
+        assert_eq!(snap_anchor_x(-436, icon, builtin), -436);
+    }
+
+    #[test]
+    fn a_tray_rect_poking_above_its_display_still_belongs_to_it() {
+        // The four-display layout the "no display; falling back" log came
+        // from: the status item reported (1497, -1085), five points above the
+        // top of the 1920x1080 display at (0, -1080).
+        let monitors: [Rect; 4] = [
+            (0, 0, 1728, 1117),
+            (-2560, -1080, 2560, 1080),
+            (0, -1080, 1920, 1080),
+            (-1473, 1117, 1920, 1080),
+        ];
+        let at = |scale: f64| (1497.0 / scale, -1085.0 / scale, 30.0 / scale, 24.0 / scale);
+        let candidates = [at(2.0), at(1.0), at(1.0), at(1.0)];
+        assert_eq!(monitor_for_tray(&candidates, &monitors), Some(2));
+        // The startup rect at (0, screen_height) is on no display and must
+        // still fall back rather than be forced onto one.
+        let below = [(0.0, 3000.0, 30.0, 24.0); 4];
+        assert_eq!(monitor_for_tray(&below, &monitors), None);
+    }
 
     /// This machine, in logical points — the space macOS actually positions
     /// windows in. The built-in is Retina and carries the menu bar; the 1080p
@@ -2802,6 +1952,37 @@ mod window_placement_tests {
     }
 
     #[test]
+    fn backlight_puts_the_popover_back_under_the_tray() {
+        // Control Center hides the popover mid-drag. A bare show() brought it
+        // back wherever AppKit left it, off the tray and invisible to the
+        // webview's visibility state.
+        let display = include_str!("display.rs").replace("\r\n", "\n");
+        let backlight = display
+            .split_once("fn set_builtin_backlight(")
+            .expect("set_builtin_backlight still exists")
+            .1
+            .split_once("\n}")
+            .expect("set_builtin_backlight has an end")
+            .0;
+        assert!(backlight.contains("crate::restore_popover(&app)"));
+        assert!(!backlight.contains(".show()"));
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        let restore = source
+            .split_once("fn restore_popover(")
+            .expect("restore_popover still exists")
+            .1
+            .split_once("\n}")
+            .expect("restore_popover has an end")
+            .0;
+        assert!(restore.contains("safe_move_to_tray(&handle)"));
+        assert!(
+            !restore.contains("capture_popover_anchor"),
+            "the pointer is on the slider now; the opening's anchor must be kept"
+        );
+        assert!(restore.contains("\"sayknow:open\""));
+    }
+
+    #[test]
     fn a_left_click_opens_the_popover_and_a_right_click_pops_the_quit_menu() {
         // Windows runners check out CRLF; the multi-line anchors below are
         // written with LF.
@@ -3010,7 +2191,7 @@ mod credential_account_tests {
 #[cfg(test)]
 mod capability_tests {
     /// The webview's HTTP plugin scope. Cleartext is only for services on this
-    /// machine (Ollama, LM Studio, OCP, OAuth callbacks); a blanket `http://*`
+    /// machine (Ollama, LM Studio, OAuth callbacks); a blanket `http://*`
     /// would let any page script reach the LAN or the internet unencrypted
     /// with the app's credentials attached.
     #[test]

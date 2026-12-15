@@ -267,7 +267,7 @@ export function TabbedPanel(props: Props) {
     <div className="flex h-full flex-col">
       {/* Tab strip */}
       <div
-        className="flex shrink-0 items-center gap-0.5 border-b bg-muted/40 px-1.5 py-1"
+        className="flex shrink-0 items-center gap-0.5 border-b border-border/70 px-1.5 py-1"
         data-tauri-drag-region
       >
         {/* The tabs give way before the controls do. In locales whose labels
@@ -278,7 +278,7 @@ export function TabbedPanel(props: Props) {
         <span
           ref={tabPillRef}
           aria-hidden
-          className="t-pill rounded-md bg-background shadow-sm dark:bg-white/[0.12] dark:shadow-none"
+          className="t-pill glass-raised rounded-full"
         />
         <TabButton
           active={tab === "translate"}
@@ -432,7 +432,7 @@ function TabButton({
       data-pill-active={active}
       className={cn(
         // The active background is the sliding pill behind the tabs.
-        "relative z-[1] inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs transition-[color,background-color]",
+        "relative z-[1] inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs transition-[color,background-color]",
         active
           ? "text-foreground"
           : "text-muted-foreground hover:bg-background/50 hover:text-foreground dark:hover:bg-white/[0.06]",

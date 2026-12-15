@@ -15,11 +15,12 @@ import {
   Info,
   Keyboard,
   LogOut,
-  Pin,
   Plug,
+  Plus,
   Power,
   Settings as SettingsIcon,
-  Sparkles,
+  ScrollText,
+  X,
 } from "lucide-react"
 import { invoke } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
@@ -33,7 +34,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { Slider } from "@/components/ui/slider"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -46,7 +46,12 @@ import {
   POPOVER_OPACITY_MAX,
   POPOVER_OPACITY_MIN,
   popoverOpacity,
+  AUTO_DELAYS,
+  GLASS_TONES,
+  type GlassTone,
+  SURFACE_STYLES,
   type Settings,
+  type SurfaceStyle,
 } from "@/hooks/useSettings"
 import { UpdateRow } from "./UpdateRow"
 import type { ThemeMode } from "@/hooks/useTheme"
@@ -63,7 +68,8 @@ import {
   type UILocaleSetting,
 } from "@/i18n"
 import { cn } from "@/lib/utils"
-import { isTauri, openExternal } from "@/lib/runtime"
+import { CUSTOM_REWRITE_MAX } from "@/lib/rewrite"
+import { isMaterialOnly, isTauri, openExternal } from "@/lib/runtime"
 import {
   deeplUsage,
   deeplTranslate,
@@ -156,7 +162,7 @@ export function SettingsWindow({
     { id: "shortcuts", label: t("settings.section.shortcuts"), icon: Keyboard },
     { id: "connection", label: t("settings.section.connection"), icon: Plug },
     { id: "glossary", label: t("settings.section.glossary"), icon: BookText },
-    { id: "prompt", label: t("settings.section.prompt"), icon: Sparkles },
+    { id: "prompt", label: t("settings.section.prompt"), icon: ScrollText },
     { id: "monitor", label: t("settings.section.monitor"), icon: Activity },
     { id: "about", label: t("settings.section.about"), icon: Info },
   ]
@@ -166,24 +172,25 @@ export function SettingsWindow({
       {/* Sidebar */}
       <aside className="flex w-[200px] shrink-0 flex-col border-r bg-muted/30">
         <div
-          className="flex items-center gap-2 border-b px-4 py-3"
+          className="flex items-center gap-2.5 px-4 pb-2 pt-4"
           data-tauri-drag-region
         >
           <img
             src={appIcon}
             alt=""
-            className="h-9 w-9 shrink-0 object-contain"
+            className="size-8 shrink-0 object-contain"
           />
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold">SayKnow Kit</div>
-            <div className="text-[10px] text-muted-foreground">{t("settings.title")}</div>
+            <div className="truncate text-[13px] font-semibold leading-tight">SayKnow Kit</div>
+            <div className="text-[11px] leading-tight text-muted-foreground">{t("settings.title")}</div>
           </div>
         </div>
-        <nav ref={navRef} className="relative flex-1 space-y-0.5 p-2">
+        <nav ref={navRef} className="relative flex-1 space-y-0.5 px-2 py-2">
+          {/* An accent wash on glass; the native look keeps its plain white chip. */}
           <span
             ref={navPillRef}
             aria-hidden
-            className="t-pill rounded-md bg-background shadow-sm dark:bg-white/[0.12] dark:shadow-none"
+            className="t-pill rounded-lg bg-accent [.surface-native_&]:glass-raised"
           />
           {NAV.map((n) => {
             const Icon = n.icon
@@ -194,14 +201,14 @@ export function SettingsWindow({
                 onClick={() => setSection(n.id)}
                 data-pill-active={active}
                 className={cn(
-                  "relative z-[1] flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-[color,background-color]",
+                  "relative z-[1] flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-[color,background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100",
                   active
                     ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-background/60 hover:text-foreground dark:hover:bg-white/[0.06]",
+                    : "text-muted-foreground [@media(hover:hover)]:hover:bg-accent/60 [@media(hover:hover)]:hover:text-foreground",
                 )}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{n.label}</span>
+                <Icon className="size-4 shrink-0" />
+                <span className="truncate">{n.label}</span>
               </button>
             )
           })}
@@ -211,7 +218,7 @@ export function SettingsWindow({
       {/* Content */}
       <main className="flex-1 overflow-hidden">
         <ScrollArea className="h-full">
-          <div className="mx-auto max-w-2xl p-6">
+          <div className="mx-auto max-w-2xl px-6 pb-8 pt-5">
             {section === "general" && (
               <GeneralSection
                 settings={settings}
@@ -221,8 +228,8 @@ export function SettingsWindow({
               />
             )}
             {section === "shortcuts" && (
-              <div className="space-y-4">
-                <SectionHeader icon={Keyboard} title={t("settings.section.shortcuts")} />
+              <div className="space-y-5">
+                <SectionHeader title={t("settings.section.shortcuts")} />
                 <ShortcutsList uiLocale={settings.uiLocale} />
               </div>
             )}
@@ -256,6 +263,73 @@ export function SettingsWindow({
   )
 }
 
+/* Preview of each preset point colour; the values match html[data-tone] in
+   index.css. Graphite is dark on light and light on dark, as its accent is. */
+const TONE_SWATCH: Record<Exclude<GlassTone, "custom">, string> = {
+  ember: "bg-[#e2601a]",
+  ocean: "bg-[#1f7ae0]",
+  forest: "bg-[#2f9e5b]",
+  rose: "bg-[#e0446a]",
+  graphite: "bg-[#2c2c2e] dark:bg-[#f2f2f7]",
+}
+const SWATCH =
+  "size-6 shrink-0 cursor-pointer rounded-full ring-offset-2 ring-offset-background transition-[box-shadow,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+/* One segmented control for every page: a 28px track, the lit pill on the pick. */
+const SEG_TRACK =
+  "relative grid h-7 shrink-0 gap-0.5 rounded-full bg-foreground/[0.06] p-0.5 dark:bg-white/[0.06]"
+const SEG_ITEM =
+  "relative z-[1] h-6 rounded-full px-2 text-[12px] font-medium whitespace-nowrap transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100"
+
+function ToneSwatches({
+  settings,
+  update,
+  t,
+}: {
+  settings: Settings
+  update: (p: Partial<Settings>) => void
+  t: (key: string) => string
+}) {
+  const picked = (tone: GlassTone) =>
+    settings.glassTone === tone && "ring-2 ring-foreground/50 focus-visible:ring-foreground/50"
+  return (
+    <div role="radiogroup" aria-label={t("settings.tone")} className="flex items-center gap-2">
+      {GLASS_TONES.filter((tone) => tone !== "custom").map((tone) => (
+        <button
+          key={tone}
+          type="button"
+          role="radio"
+          aria-checked={settings.glassTone === tone}
+          aria-label={t(`settings.tone.${tone}`)}
+          title={t(`settings.tone.${tone}`)}
+          className={cn(SWATCH, TONE_SWATCH[tone as Exclude<GlassTone, "custom">], picked(tone))}
+          onClick={() => update({ glassTone: tone })}
+        />
+      ))}
+      {/* The system colour picker; choosing from it, or just opening it, makes
+          the custom colour the point colour. The plus tells it from the
+          presets, since it starts on the brand orange. */}
+      <span className="relative flex">
+        <input
+          type="color"
+          role="radio"
+          aria-checked={settings.glassTone === "custom"}
+          aria-label={t("settings.tone.custom")}
+          title={t("settings.tone.custom")}
+          value={settings.customAccent}
+          className={cn(SWATCH, "tone-picker", picked("custom"))}
+          onClick={() => update({ glassTone: "custom" })}
+          onChange={(e) => update({ glassTone: "custom", customAccent: e.target.value })}
+        />
+        <Plus
+          aria-hidden
+          strokeWidth={2.5}
+          className="pointer-events-none absolute inset-0 m-auto size-3 text-white drop-shadow-[0_0_1px_rgb(0_0_0/0.6)]"
+        />
+      </span>
+    </div>
+  )
+}
+
 /* ─────────── Section: General ─────────── */
 function GeneralSection({
   settings,
@@ -272,132 +346,188 @@ function GeneralSection({
   const modeRef = useRef<HTMLDivElement>(null)
   const modePillRef = useRef<HTMLSpanElement>(null)
   useSlidingPill(modeRef, modePillRef, settings.autoTranslate ? "auto" : "manual")
+  const delayRef = useRef<HTMLDivElement>(null)
+  const delayPillRef = useRef<HTMLSpanElement>(null)
+  useSlidingPill(delayRef, delayPillRef, String(settings.autoTranslateDelay))
   return (
-    <div className="space-y-6">
-      <SectionHeader
-        icon={SettingsIcon}
-        title={t("settings.section.general")}
-      />
+    <div className="space-y-5">
+      <SectionHeader title={t("settings.section.general")} />
 
-      <Row label={t("settings.mode")}>
-        <div ref={modeRef} className="relative grid w-[240px] shrink-0 grid-cols-2 gap-0.5 rounded-full bg-foreground/[0.06] p-0.5 dark:bg-white/[0.06]">
-          <span
-            ref={modePillRef}
-            aria-hidden
-            className="t-pill rounded-full bg-background shadow-sm dark:bg-white/[0.12] dark:shadow-none"
+      <Group>
+        <Row label={t("settings.mode")}>
+          <div ref={modeRef} className={cn(SEG_TRACK, "w-[210px] grid-cols-2")}>
+            <span
+              ref={modePillRef}
+              aria-hidden
+              className="t-pill glass-raised rounded-full"
+            />
+            {([true, false] as const).map((auto) => {
+              const on = settings.autoTranslate === auto
+              return (
+                <button
+                  key={String(auto)}
+                  type="button"
+                  aria-pressed={on}
+                  data-pill-active={on}
+                  className={cn(
+                    SEG_ITEM,
+                    on ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
+                  )}
+                  onClick={() => update({ autoTranslate: auto })}
+                >
+                  {t(auto ? "settings.mode.auto" : "settings.mode.manual")}
+                </button>
+              )
+            })}
+          </div>
+        </Row>
+
+        {/* Stays mounted in manual mode: useSlidingPill measures on mount. */}
+        <Row label={t("settings.delay")} description={t("settings.delay.body")}>
+          <div
+            ref={delayRef}
+            aria-disabled={!settings.autoTranslate}
+            className={cn(
+              SEG_TRACK,
+              "w-[210px] grid-cols-3 transition-opacity duration-150",
+              !settings.autoTranslate && "opacity-50",
+            )}
+          >
+            <span
+              ref={delayPillRef}
+              aria-hidden
+              className="t-pill glass-raised rounded-full"
+            />
+            {AUTO_DELAYS.map((ms) => {
+              const on = settings.autoTranslateDelay === ms
+              return (
+                <button
+                  disabled={!settings.autoTranslate}
+                  key={ms}
+                  type="button"
+                  aria-pressed={on}
+                  data-pill-active={on}
+                  className={cn(
+                    SEG_ITEM,
+                    "tabular-nums disabled:pointer-events-none",
+                    on ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
+                  )}
+                  onClick={() => update({ autoTranslateDelay: ms })}
+                >
+                  {ms / 1000}s
+                </button>
+              )
+            })}
+          </div>
+        </Row>
+
+        <Row
+          label={t("settings.clipboard.title")}
+          description={t("settings.clipboard.body")}
+        >
+          <Switch
+            checked={settings.clipboardOnHotkey}
+            onCheckedChange={(v) => update({ clipboardOnHotkey: v })}
           />
-          {([true, false] as const).map((auto) => {
-            const on = settings.autoTranslate === auto
-            return (
-              <button
-                key={String(auto)}
-                type="button"
-                aria-pressed={on}
-                data-pill-active={on}
-                className={cn(
-                  "relative z-[1] h-7 rounded-full text-xs font-medium transition-[color,transform] duration-150 active:scale-[0.98]",
-                  on ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-                )}
-                onClick={() => update({ autoTranslate: auto })}
-              >
-                {t(auto ? "settings.mode.auto" : "settings.mode.manual")}
-              </button>
-            )
-          })}
-        </div>
-      </Row>
+        </Row>
 
-      <Separator />
-
-      <Row
-        label={t("settings.clipboard.title")}
-        description={t("settings.clipboard.body")}
-      >
-        <Switch
-          checked={settings.clipboardOnHotkey}
-          onCheckedChange={(v) => update({ clipboardOnHotkey: v })}
-        />
-      </Row>
-
-      <Separator />
-
-      <Row
-        label={t("header.pin")}
-        description={t("header.pinned")}
-      >
-        <div className="flex items-center gap-1.5">
-          <Pin className="h-3.5 w-3.5 text-muted-foreground" />
+        <Row
+          label={t("header.pin")}
+          description={t("header.pinned")}
+        >
           <Switch
             checked={settings.pinned}
             onCheckedChange={(v) => update({ pinned: v })}
           />
-        </div>
-      </Row>
+        </Row>
+      </Group>
 
-      <Separator />
+      <Group>
+        <Row label={t("settings.theme")}>
+          <Select
+            value={themeMode}
+            onValueChange={(v) => setThemeMode(v as ThemeMode)}
+          >
+            <SelectTrigger className="w-[180px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="system">{t("settings.theme.system")}</SelectItem>
+              <SelectItem value="light">{t("settings.theme.light")}</SelectItem>
+              <SelectItem value="dark">{t("settings.theme.dark")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </Row>
 
-      <Row label={t("settings.theme")}>
-        <Select
-          value={themeMode}
-          onValueChange={(v) => setThemeMode(v as ThemeMode)}
-        >
-          <SelectTrigger className="w-[180px] text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="system" className="text-xs">
-              {t("settings.theme.system")}
-            </SelectItem>
-            <SelectItem value="light" className="text-xs">
-              {t("settings.theme.light")}
-            </SelectItem>
-            <SelectItem value="dark" className="text-xs">
-              {t("settings.theme.dark")}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-      </Row>
+        <Row label={t("settings.surface")} description={t("settings.surface.body")}>
+          <Select
+            value={settings.surfaceStyle}
+            onValueChange={(v) => {
+              update({ surfaceStyle: v as SurfaceStyle })
+              // The macOS look is the system's own panel, so it starts in the
+              // system's appearance; the theme row still overrides it after.
+              if (v === "native") setThemeMode("system")
+            }}
+          >
+            <SelectTrigger className="w-[180px]" aria-label={t("settings.surface")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SURFACE_STYLES.map((s) => (
+                <SelectItem key={s} value={s}>
+                  {t(`settings.surface.${s}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Row>
 
-      <Separator />
+        {settings.surfaceStyle === "glass" && (
+          <Row label={t("settings.tone")} description={t("settings.tone.body")}>
+            <ToneSwatches settings={settings} update={update} t={t} />
+          </Row>
+        )}
 
-      <Row label={t("settings.opacity")} description={t("settings.opacity.body")}>
-        <div className="flex w-[180px] items-center gap-2.5">
-          <Slider
-            aria-label={t("settings.opacity")}
-            min={POPOVER_OPACITY_MIN}
-            max={POPOVER_OPACITY_MAX}
-            step={5}
-            value={[popoverOpacity(settings.popoverOpacity)]}
-            onValueChange={([v]) => update({ popoverOpacity: v })}
-          />
-          <span className="w-9 text-right text-xs tabular-nums text-muted-foreground">
-            {popoverOpacity(settings.popoverOpacity)}%
-          </span>
-        </div>
-      </Row>
+        {/* The native look in the macOS app has no tint for this to set. */}
+        {!isMaterialOnly(settings.surfaceStyle) && (
+          <Row label={t("settings.opacity")} description={t("settings.opacity.body")}>
+            <div className="flex w-[180px] items-center gap-2.5">
+              <Slider
+                aria-label={t("settings.opacity")}
+                min={POPOVER_OPACITY_MIN}
+                max={POPOVER_OPACITY_MAX}
+                step={5}
+                value={[popoverOpacity(settings.popoverOpacity)]}
+                onValueChange={([v]) => update({ popoverOpacity: v })}
+              />
+              <span className="w-9 shrink-0 text-right text-[12px] tabular-nums text-muted-foreground">
+                {popoverOpacity(settings.popoverOpacity)}%
+              </span>
+            </div>
+          </Row>
+        )}
+      </Group>
 
-      <Separator />
-
-      <Row label={t("settings.uiLocale")}>
-        <Select
-          value={settings.uiLocale}
-          onValueChange={(v) => update({ uiLocale: v as UILocaleSetting })}
-        >
-          <SelectTrigger className="w-[180px] text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="system" className="text-xs">
-              {t("settings.uiLocale.system")}
-            </SelectItem>
-            {UI_LOCALES.map((lc) => (
-              <SelectItem key={lc} value={lc} className="text-xs">
-                {UI_LOCALE_LABELS[lc]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </Row>
+      <Group>
+        <Row label={t("settings.uiLocale")}>
+          <Select
+            value={settings.uiLocale}
+            onValueChange={(v) => update({ uiLocale: v as UILocaleSetting })}
+          >
+            <SelectTrigger className="w-[180px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="system">{t("settings.uiLocale.system")}</SelectItem>
+              {UI_LOCALES.map((lc) => (
+                <SelectItem key={lc} value={lc}>
+                  {UI_LOCALE_LABELS[lc]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Row>
+      </Group>
     </div>
   )
 }
@@ -423,40 +553,34 @@ function MonitorSection({
     })
 
   return (
-    <div className="space-y-6">
-      <SectionHeader icon={Activity} title={t("settings.section.monitor")} />
+    <div className="space-y-5">
+      <SectionHeader title={t("settings.section.monitor")} />
 
-      <Row
-        label={t("monitor.readout.label")}
-        description={
-          isMacPlatform()
-            ? t("monitor.readout.desc")
-            : `${t("monitor.readout.desc")} ${t("monitor.readout.macOnly")}`
-        }
-      >
-        <Select value={readout} onValueChange={(v) => update({ menuBarReadout: v as MenuBarReadout })}>
-          <SelectTrigger className="w-[180px] text-xs" aria-label={t("monitor.readout.label")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {MENU_BAR_READOUTS.map((r) => (
-              <SelectItem key={r} value={r} className="text-xs">
-                {t(`monitor.readout.${r}`)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </Row>
+      <Group>
+        <Row
+          label={t("monitor.readout.label")}
+          description={
+            isMacPlatform()
+              ? t("monitor.readout.desc")
+              : `${t("monitor.readout.desc")} ${t("monitor.readout.macOnly")}`
+          }
+        >
+          <Select value={readout} onValueChange={(v) => update({ menuBarReadout: v as MenuBarReadout })}>
+            <SelectTrigger className="w-[180px]" aria-label={t("monitor.readout.label")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MENU_BAR_READOUTS.map((r) => (
+                <SelectItem key={r} value={r}>
+                  {t(`monitor.readout.${r}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Row>
+      </Group>
 
-      <Separator />
-
-      <div className="space-y-3">
-        <div>
-          <Label className="text-sm">{t("monitor.alerts.label")}</Label>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-            {t("monitor.alerts.desc")}
-          </p>
-        </div>
+      <Group label={t("monitor.alerts.label")} footer={t("monitor.alerts.desc")}>
         {SYSTEM_ALERT_KINDS.map((kind) => (
           <Row key={kind} label={t(`monitor.alert.${kind}.label`)} description={t(`monitor.alert.${kind}.hint`)}>
             <Switch
@@ -466,7 +590,7 @@ function MonitorSection({
             />
           </Row>
         ))}
-      </div>
+      </Group>
     </div>
   )
 }
@@ -491,15 +615,15 @@ function ConnectionSection({
 }) {
   const { t } = useT(settings.uiLocale)
   return (
-    <div className="space-y-6">
-      <SectionHeader icon={Plug} title={t("settings.section.connection")} />
+    <div className="space-y-5">
+      <SectionHeader title={t("settings.section.connection")} />
 
       {credentialError && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2">
-          <p className="text-[11px] font-medium text-destructive">
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2.5">
+          <p className="text-[12px] font-medium text-destructive">
             {t("settings.credentialError")}
           </p>
-          <p className="mt-0.5 text-[11px] text-destructive/80">
+          <p className="mt-0.5 text-[12px] text-destructive/80">
             {credentialError}
           </p>
         </div>
@@ -516,46 +640,46 @@ function ConnectionSection({
         onAuthChanged={refreshOAuth}
       />
 
-      <ApiKeyRow
-        provider={settings.provider}
-        apiKey={settings.apiKey}
-        onChange={(v) => update({ apiKey: v })}
-        uiLocale={settings.uiLocale}
-      />
-
-      <Separator />
-
-      <DeeplRow settings={settings} update={update} />
-
-      <Separator />
-
-      <Row label={t("settings.model")}>
-        <div className="w-full max-w-[400px]">
-          <ModelPicker
-            clearLabel={t("search.clear")}
-            value={settings.model}
-            onChange={(id) => update({ model: id })}
-            models={models}
-            loading={modelsLoading}
+      {!isOAuthProvider(settings.provider) && (
+        <Group>
+          <ApiKeyRow
+            provider={settings.provider}
+            apiKey={settings.apiKey}
+            onChange={(v) => update({ apiKey: v })}
+            uiLocale={settings.uiLocale}
           />
-          <p className="mt-1 text-[11px] text-muted-foreground">
-            {models.length > 0
-              ? `${models.length} ${t("settings.model.count")} · ${t(
-                  `provider.preset.${settings.provider}`,
-                )}`
-              : t("settings.model.loading")}
-          </p>
-        </div>
-      </Row>
+        </Group>
+      )}
 
-      <Separator />
+      <Group>
+        <DeeplRow settings={settings} update={update} />
+      </Group>
 
-      <Row label={t("settings.fallback")} description={t("settings.fallback.body")}>
-        <div className="w-full max-w-[400px]">
-          <div className="flex items-center gap-2">
-            <div className="flex-1">
+      <Group>
+        <Row label={t("settings.model")}>
+          <div className="w-[260px]">
+            <ModelPicker
+              clearLabel={t("search.clear")}
+              value={settings.model}
+              onChange={(id) => update({ model: id })}
+              models={models}
+              loading={modelsLoading}
+            />
+            <p className="mt-1 truncate px-0.5 text-[11px] tabular-nums text-muted-foreground">
+              {models.length > 0
+                ? `${models.length} ${t("settings.model.count")} · ${t(
+                    `provider.preset.${settings.provider}`,
+                  )}`
+                : t("settings.model.loading")}
+            </p>
+          </div>
+        </Row>
+
+        <Row label={t("settings.fallback")} description={t("settings.fallback.body")}>
+          <div className="flex w-[260px] items-center gap-2">
+            <div className="min-w-0 flex-1">
               <ModelPicker
-            clearLabel={t("search.clear")}
+                clearLabel={t("search.clear")}
                 value={settings.fallbackModel}
                 onChange={(id) => update({ fallbackModel: id })}
                 models={models}
@@ -568,23 +692,22 @@ function ConnectionSection({
                 variant="ghost"
                 size="sm"
                 onClick={() => update({ fallbackModel: "" })}
-                className="h-8 text-xs"
+                className="h-7 px-2 text-[12px]"
               >
                 {t("settings.fallback.clear")}
               </Button>
             )}
           </div>
-        </div>
-      </Row>
-
-      <Separator />
+        </Row>
+      </Group>
 
       <Button
         variant="ghost"
-        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+        size="sm"
+        className="h-8 px-3 text-[13px] text-destructive active:scale-[0.97] [@media(hover:hover)]:hover:bg-destructive/10 [@media(hover:hover)]:hover:text-destructive"
         onClick={onLogout}
       >
-        <LogOut className="h-3.5 w-3.5" />
+        <LogOut className="size-4" />
         {t("settings.logout")}
       </Button>
     </div>
@@ -648,34 +771,38 @@ function DeeplRow({
       : null
 
   return (
-    <div className="space-y-3">
+    <>
       <Row
         label={t("settings.engine")}
         description={t("settings.engine.body")}
       >
-        <div className="grid w-full max-w-[280px] grid-cols-2 gap-1">
-          <Button
-            size="sm"
-            variant={!enabled ? "secondary" : "ghost"}
-            className="h-8 text-xs"
-            onClick={() => update({ translateEngine: "llm" })}
-          >
-            {t("settings.engine.llm")}
-          </Button>
-          <Button
-            size="sm"
-            variant={enabled ? "secondary" : "ghost"}
-            className="h-8 text-xs"
-            onClick={() => update({ translateEngine: "deepl" })}
-          >
-            <Zap className="h-3 w-3" />
-            DeepL
-          </Button>
+        <div className={cn(SEG_TRACK, "w-[210px] grid-cols-2")}>
+          {([false, true] as const).map((deepl) => {
+            const on = enabled === deepl
+            return (
+              <button
+                key={String(deepl)}
+                type="button"
+                aria-pressed={on}
+                className={cn(
+                  SEG_ITEM,
+                  "inline-flex items-center justify-center gap-1",
+                  on
+                    ? "glass-raised text-foreground"
+                    : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
+                )}
+                onClick={() => update({ translateEngine: deepl ? "deepl" : "llm" })}
+              >
+                {deepl && <Zap className="size-3" />}
+                {deepl ? "DeepL" : t("settings.engine.llm")}
+              </button>
+            )
+          })}
         </div>
       </Row>
 
-      <Row label={t("settings.deepl.key")} description={t("settings.deepl.key.body")}>
-        <div className="w-full max-w-[400px] space-y-2">
+      <Row stack label={t("settings.deepl.key")} description={t("settings.deepl.key.body")}>
+        <div className="space-y-2">
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Input
@@ -683,58 +810,58 @@ function DeeplRow({
                 value={settings.deeplKey}
                 onChange={(e) => update({ deeplKey: e.target.value })}
                 placeholder="xxxxxxxx-xxxx-...:fx"
-                className="h-8 pr-8 font-mono text-xs"
+                className="pr-8 font-mono text-[12px]"
                 spellCheck={false}
               />
               <button
                 type="button"
                 onClick={() => setShow((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground [@media(hover:hover)]:hover:text-foreground"
                 aria-label={t(show ? "login.hide" : "login.show")}
               >
                 {show ? (
-                  <EyeOff className="h-3.5 w-3.5" />
+                  <EyeOff className="size-3.5" />
                 ) : (
-                  <Eye className="h-3.5 w-3.5" />
+                  <Eye className="size-3.5" />
                 )}
               </button>
             </div>
             <Button
               size="sm"
-              className="h-8 shrink-0 text-xs"
+              className="h-8 shrink-0 text-[12px] active:scale-[0.97]"
               disabled={!settings.deeplKey.trim() || busy}
               onClick={run}
             >
               {busy ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin" />
               ) : (
-                <Play className="h-3 w-3" />
+                <Play className="size-3.5" />
               )}
               {t("settings.deepl.run")}
             </Button>
           </div>
 
           {error && (
-            <p className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive">
+            <p className="text-[12px] text-destructive">
               {error}
             </p>
           )}
 
           {sample && (
-            <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <Check className="h-3 w-3 text-primary" />
+            <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+              <Check className="size-3.5 shrink-0 text-primary" />
               {t("settings.deepl.probeOk")}{" "}
-              <span className="font-mono text-[10px]">
+              <span className="font-mono text-[12px] text-foreground">
                 안녕하세요 → {sample}
               </span>
             </p>
           )}
 
           {usage && (
-            <div className="rounded-md border p-2">
-              <div className="flex items-baseline justify-between text-[11px]">
+            <div className="pt-0.5">
+              <div className="flex items-baseline justify-between text-[12px]">
                 <span className="flex items-center gap-1 text-muted-foreground">
-                  <Gauge className="h-3 w-3" />
+                  <Gauge className="size-3.5" />
                   {t("settings.deepl.quota")} · {usage.plan}
                 </span>
                 <span className="tabular-nums">
@@ -743,9 +870,9 @@ function DeeplRow({
                 </span>
               </div>
               {pct !== null && (
-                <div className="mt-1 h-1 overflow-hidden rounded-full bg-border">
+                <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-foreground/10">
                   <div
-                    className="h-full bg-primary"
+                    className="h-full rounded-full bg-primary"
                     style={{ width: `${pct}%` }}
                   />
                 </div>
@@ -753,25 +880,25 @@ function DeeplRow({
             </div>
           )}
 
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between pt-0.5">
             <button
               type="button"
               onClick={() => openExternal("https://www.deepl.com/your-account/keys")}
-              className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
+              className="text-[12px] text-muted-foreground underline-offset-2 [@media(hover:hover)]:hover:text-foreground [@media(hover:hover)]:hover:underline"
             >
               {t("settings.deepl.getKey")}
             </button>
             <button
               type="button"
               onClick={() => translationMemory.clear()}
-              className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
+              className="text-[12px] text-muted-foreground underline-offset-2 [@media(hover:hover)]:hover:text-foreground [@media(hover:hover)]:hover:underline"
             >
               {t("settings.deepl.clearCache")}
             </button>
           </div>
         </div>
       </Row>
-    </div>
+    </>
   )
 }
 
@@ -785,28 +912,21 @@ function GlossarySection({
 }) {
   const { t } = useT(settings.uiLocale)
   return (
-    <div className="space-y-6">
-      <SectionHeader icon={BookText} title={t("settings.section.glossary")} />
+    <div className="space-y-5">
+      <SectionHeader title={t("settings.section.glossary")} />
 
-      <div className="rounded-md border bg-muted/30 p-4 space-y-3 text-sm">
-        <div>
-          <div className="text-sm font-semibold">
-            {t("settings.glossary.intro.title")}
-          </div>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            {t("settings.glossary.intro.body")}
-          </p>
-        </div>
-        <Separator />
-        <div>
-          <div className="text-xs font-semibold">
-            {t("settings.glossary.example.title")}
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t("settings.glossary.example.body")}
-          </p>
-        </div>
-      </div>
+      <Group>
+        <Row
+          stack
+          label={t("settings.glossary.intro.title")}
+          description={t("settings.glossary.intro.body")}
+        />
+        <Row
+          stack
+          label={t("settings.glossary.example.title")}
+          description={t("settings.glossary.example.body")}
+        />
+      </Group>
 
       <GlossaryEditor
         value={settings.glossary}
@@ -835,57 +955,141 @@ function PromptSection({
   }
 
   return (
-    <div className="space-y-6">
-      <SectionHeader icon={Sparkles} title={t("settings.section.prompt")} />
+    <div className="space-y-5">
+      <SectionHeader title={t("settings.section.prompt")} />
 
-      <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-700 dark:text-amber-400">
+      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-[12px] leading-snug break-keep text-amber-700 dark:text-amber-400">
         {t("settings.prompt.warning")}
       </div>
 
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <Label className="text-xs">{t("settings.prompt.translate")}</Label>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 text-[10px] text-muted-foreground"
-            onClick={resetTranslate}
-            disabled={!settings.customTranslatePrompt}
-          >
+      <Group
+        label={t("settings.prompt.translate")}
+        action={
+          <PromptReset onClick={resetTranslate} disabled={!settings.customTranslatePrompt}>
             {t("settings.prompt.reset")}
-          </Button>
+          </PromptReset>
+        }
+      >
+        <div className="px-3 py-3">
+          <Textarea
+            aria-label={t("settings.prompt.translate")}
+            value={settings.customTranslatePrompt}
+            onChange={(e) =>
+              update({ customTranslatePrompt: e.target.value })
+            }
+            placeholder={DEFAULT_TRANSLATE_PROMPT}
+            className="min-h-[140px] font-mono text-[12px]"
+          />
         </div>
-        <Textarea
-          value={settings.customTranslatePrompt}
-          onChange={(e) =>
-            update({ customTranslatePrompt: e.target.value })
-          }
-          placeholder={DEFAULT_TRANSLATE_PROMPT}
-          className="min-h-[140px] font-mono text-xs"
-        />
-      </div>
+      </Group>
 
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <Label className="text-xs">{t("settings.prompt.refine")}</Label>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 text-[10px] text-muted-foreground"
-            onClick={resetRefine}
-            disabled={!settings.customRefinePrompt}
-          >
+      <Group
+        label={t("settings.prompt.refine")}
+        action={
+          <PromptReset onClick={resetRefine} disabled={!settings.customRefinePrompt}>
             {t("settings.prompt.reset")}
-          </Button>
+          </PromptReset>
+        }
+      >
+        <div className="px-3 py-3">
+          <Textarea
+            aria-label={t("settings.prompt.refine")}
+            value={settings.customRefinePrompt}
+            onChange={(e) => update({ customRefinePrompt: e.target.value })}
+            placeholder={DEFAULT_REFINE_PROMPT}
+            className="min-h-[100px] font-mono text-[12px]"
+          />
         </div>
-        <Textarea
-          value={settings.customRefinePrompt}
-          onChange={(e) => update({ customRefinePrompt: e.target.value })}
-          placeholder={DEFAULT_REFINE_PROMPT}
-          className="min-h-[100px] font-mono text-xs"
-        />
-      </div>
+      </Group>
+
+      <CustomRewriteEditor settings={settings} update={update} />
     </div>
+  )
+}
+
+/** Named rewrite instructions that join the rewrite workspace's chips. */
+function CustomRewriteEditor({
+  settings,
+  update,
+}: {
+  settings: Settings
+  update: (p: Partial<Settings>) => void
+}) {
+  const { t } = useT(settings.uiLocale)
+  const [label, setLabel] = useState("")
+  const [instruction, setInstruction] = useState("")
+  const list = settings.customRewritePresets
+  const full = list.length >= CUSTOM_REWRITE_MAX
+  const ready = !!label.trim() && !!instruction.trim() && !full
+
+  function add() {
+    if (!ready) return
+    const id = `custom-${Date.now()}`
+    update({
+      customRewritePresets: [...list, { id, label: label.trim(), instruction: instruction.trim() }],
+      // A rewrite someone just wrote is one they mean to run.
+      rewritePresets: [...settings.rewritePresets, id],
+    })
+    setLabel("")
+    setInstruction("")
+  }
+
+  function remove(id: string) {
+    update({
+      customRewritePresets: list.filter((p) => p.id !== id),
+      rewritePresets: settings.rewritePresets.filter((p) => p !== id),
+    })
+  }
+
+  const onEnter = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) add()
+  }
+
+  return (
+    <Group label={t("settings.rewrite.custom")} footer={t("settings.rewrite.customBody")}>
+      {list.map((p) => (
+        <div key={p.id} className="group flex items-start gap-3 px-3 py-2.5 text-[13px]">
+          <span className="shrink-0 font-medium">{p.label}</span>
+          <span className="min-w-0 flex-1 text-muted-foreground">{p.instruction}</span>
+          <button
+            type="button"
+            onClick={() => remove(p.id)}
+            className="-my-0.5 shrink-0 rounded-md p-1 text-muted-foreground transition-[opacity,color,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:opacity-100 group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive [@media(hover:hover)]:opacity-0"
+            aria-label={t("common.delete")}
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ))}
+      <div className="flex items-center gap-2 px-3 py-2.5">
+        <Input
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          onKeyDown={onEnter}
+          placeholder={t("settings.rewrite.namePlaceholder")}
+          maxLength={20}
+          disabled={full}
+          className="w-36 shrink-0"
+        />
+        <Input
+          value={instruction}
+          onChange={(e) => setInstruction(e.target.value)}
+          onKeyDown={onEnter}
+          placeholder={t("settings.rewrite.instructionPlaceholder")}
+          disabled={full}
+        />
+        <Button
+          size="icon"
+          variant="ghost"
+          onClick={add}
+          disabled={!ready}
+          className="size-8 shrink-0 active:scale-[0.97]"
+          aria-label={t("common.add")}
+        >
+          <Plus className="size-4" />
+        </Button>
+      </div>
+    </Group>
   )
 }
 
@@ -923,58 +1127,51 @@ function AboutSection({ settings }: { settings: Settings }) {
   const version = supported ? appVersion : "web"
 
   return (
-    <div className="space-y-6">
-      <SectionHeader icon={Info} title={t("settings.section.about")} />
+    <div className="space-y-5">
+      <SectionHeader title={t("settings.section.about")} />
 
-      <div className="space-y-3">
-        <div className="flex items-center gap-3">
-          <img
-            src={appIcon}
-            alt="SayKnow Kit app icon"
-            className="h-16 w-16 shrink-0 object-contain"
-          />
-          <div>
-            <div className="text-lg font-semibold">SayKnow Kit</div>
-            <div className="text-xs text-muted-foreground">
-              {t("settings.about.version")} {version}
-            </div>
+      <div className="flex items-center gap-3 px-1">
+        <img
+          src={appIcon}
+          alt="SayKnow Kit app icon"
+          className="size-14 shrink-0 object-contain"
+        />
+        <div className="min-w-0">
+          <div className="text-[15px] font-semibold leading-tight">SayKnow Kit</div>
+          <div className="mt-0.5 text-[12px] tabular-nums text-muted-foreground">
+            {t("settings.about.version")} {version}
           </div>
+          <p className="mt-1 text-[13px] leading-snug break-keep text-muted-foreground">{t("app.tagline")}</p>
         </div>
-        <p className="text-sm text-muted-foreground">{t("app.tagline")}</p>
       </div>
 
-      <UpdateRow supported={supported} t={t} />
-
-      <Separator />
-
-      {/* One link per external service the app talks to. DeepL is a
-          translation engine of its own, not an OpenRouter model, so its
-          account needs its own way in. */}
-      <div className="flex flex-col items-start gap-2">
+      <Group>
+        <UpdateRow supported={supported} t={t} />
+        {/* One link per external service the app talks to. DeepL is a
+            translation engine of its own, not an OpenRouter model, so its
+            account needs its own way in. */}
         {ABOUT_LINKS.map(({ labelKey, url }) => (
           <button
             key={url}
             type="button"
             onClick={() => openExternal(url)}
-            className="inline-flex items-center gap-1 text-sm text-foreground hover:text-foreground/80"
+            className="flex min-h-11 w-full items-center justify-between gap-4 px-3 py-2.5 text-left text-[13px] transition-[background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [@media(hover:hover)]:hover:bg-accent/50"
           >
             {t(labelKey)}
-            <ExternalLink className="h-3 w-3" />
+            <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
           </button>
         ))}
-      </div>
-
-      <Separator />
+      </Group>
 
       {/* The in-app way out for anyone already looking at the app; the tray's
           right-click menu quits too. */}
       <Button
-        variant="outline"
+        variant="ghost"
         size="sm"
         onClick={() => void invoke("quit_app").catch(() => {})}
-        className="text-destructive hover:text-destructive"
+        className="h-8 px-3 text-[13px] text-destructive active:scale-[0.97] [@media(hover:hover)]:hover:bg-destructive/10 [@media(hover:hover)]:hover:text-destructive"
       >
-        <Power className="mr-1.5 h-3.5 w-3.5" />
+        <Power className="size-4" />
         {t("tray.quit")}
       </Button>
     </div>
@@ -983,40 +1180,100 @@ function AboutSection({ settings }: { settings: Settings }) {
 
 
 /* ─────────── Helpers ─────────── */
-function SectionHeader({
-  icon: Icon,
-  title,
-}: {
-  icon: typeof SettingsIcon
-  title: string
-}) {
+function SectionHeader({ title }: { title: string }) {
   return (
-    <div className="flex items-center gap-2 pb-2" data-tauri-drag-region>
-      <Icon className="h-4 w-4 text-muted-foreground" />
-      <h2 className="text-base font-semibold">{title}</h2>
+    <div className="pb-0.5" data-tauri-drag-region>
+      <h2 className="text-[15px] font-semibold leading-tight">{title}</h2>
     </div>
   )
 }
 
+/**
+ * System Settings' inset group: one sheet with its rows inside, an optional
+ * 11px label above (with room for one trailing action) and a footnote below.
+ */
+function Group({
+  label,
+  action,
+  footer,
+  children,
+}: {
+  label?: string
+  action?: React.ReactNode
+  footer?: string
+  children: React.ReactNode
+}) {
+  return (
+    <section className="space-y-1.5">
+      {(label || action) && (
+        <div className="flex min-h-6 items-center justify-between gap-2 px-3">
+          <h3 className="text-[11px] font-medium text-muted-foreground">{label}</h3>
+          {action}
+        </div>
+      )}
+      <div className="glass-group">{children}</div>
+      {footer && (
+        <p className="px-3 text-[11px] leading-snug break-keep text-muted-foreground">{footer}</p>
+      )}
+    </section>
+  )
+}
+
+function PromptReset({
+  onClick,
+  disabled,
+  children,
+}: {
+  onClick: () => void
+  disabled: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="-mr-2 h-6 px-2 text-[12px] font-normal text-muted-foreground active:scale-[0.97]"
+      onClick={onClick}
+      disabled={disabled}
+    >
+      {children}
+    </Button>
+  )
+}
+
+/** One row of a Group: title and note on the left, the control centred on the right. `stack` puts a wide control under the text. */
 function Row({
   label,
   description,
+  stack,
   children,
 }: {
   label: string
   description?: string
-  children: React.ReactNode
+  stack?: boolean
+  children?: React.ReactNode
 }) {
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <div className="flex-1">
-        <Label className="text-sm">{label}</Label>
-        {description && (
-          <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-            {description}
-          </p>
-        )}
+  const text = (
+    <>
+      <Label className="text-[13px] leading-snug font-medium">{label}</Label>
+      {description && (
+        <p className="mt-0.5 text-[12px] leading-snug break-keep text-muted-foreground">
+          {description}
+        </p>
+      )}
+    </>
+  )
+  if (stack) {
+    return (
+      <div className="space-y-2.5 px-3 py-2.5">
+        <div>{text}</div>
+        {children}
       </div>
+    )
+  }
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-4 px-3 py-2.5">
+      <div className="min-w-0 flex-1">{text}</div>
       <div className="shrink-0">{children}</div>
     </div>
   )
@@ -1068,15 +1325,15 @@ function ApiKeyRow({
               setDraft(e.target.value)
               onChange(e.target.value)
             }}
-            className="pr-9 text-sm"
+            className="pr-9"
           />
           <button
             type="button"
             onClick={() => setShow((s) => !s)}
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground [@media(hover:hover)]:hover:text-foreground"
             aria-label={show ? "hide" : "show"}
           >
-            {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            {show ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
           </button>
         </div>
         <p className="mt-1 text-[11px] break-keep text-muted-foreground">

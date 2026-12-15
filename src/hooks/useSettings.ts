@@ -13,9 +13,16 @@ import {
   OPENROUTER_BASE,
   PROVIDER_PRESETS,
   parseOAuthProvider,
+  LANGS,
   type LangCode,
   type ProviderId,
 } from "@/lib/openrouter"
+import {
+  DEFAULT_REWRITE_SELECTION,
+  sanitizeCustomPresets,
+  sanitizeRewriteSelection,
+  type CustomRewritePreset,
+} from "@/lib/rewrite"
 import { ensureAccessToken } from "@/lib/oauth/registry"
 import { OAUTH_REV_KEY, oauthStore } from "@/lib/oauth/store"
 import type { UILocaleSetting } from "@/i18n"
@@ -32,6 +39,8 @@ export type Prefs = {
   from: LangCode
   to: LangCode
   autoTranslate: boolean
+  /** Typing pause, in ms, before auto-translate fires. One of AUTO_DELAYS. */
+  autoTranslateDelay: AutoDelay
   pinned: boolean
   /** When true, opening the window via global shortcut auto-fills clipboard text. */
   clipboardOnHotkey: boolean
@@ -61,11 +70,40 @@ export type Prefs = {
   menuBarReadout: MenuBarReadout
   /** System alerts the user turned on. */
   systemAlerts: SystemAlertKind[]
-  /** Popover background opacity in percent; the desktop shows through the
-   *  rest. There is no blur behind it, so the default stays high enough that
-   *  text behind the popover does not compete with its own. */
+  /** Tint over the glass in percent; the blurred desktop shows through the
+   *  rest. macOS blurs what is behind the window, so text there never competes
+   *  with the popover's own even at the low end. */
   popoverOpacity: number
+  /** Which glass the stored popoverOpacity was chosen for. 1 (or absent) is
+   *  the flat, unblurred popover whose default was 95%. */
+  surfaceGeneration: number
+
+  /** Look of the popover and settings window. "glass" lays the brand-lit
+   *  gradient and the tint over the blur; "native" is macOS's own panel: the
+   *  system material alone, grey fills, the system accent colour. */
+  surfaceStyle: SurfaceStyle
+
+  /** The app's point colour: the accent, and the light in the glass look. */
+  glassTone: GlassTone
+  /** The colour behind glassTone "custom", as #rrggbb. */
+  customAccent: string
+
+  /** Target languages pinned for one-click switching in the translate header,
+   *  in the order they were starred. At most FAVORITE_LANGS_MAX. */
+  favoriteLangs: LangCode[]
+
+  /** Rewrite jobs ticked in the rewrite workspace, built-in or custom ids. */
+  rewritePresets: string[]
+  /** Rewrites the user named and wrote, listed after the built-in ones. */
+  customRewritePresets: CustomRewritePreset[]
 }
+export const FAVORITE_LANGS_MAX = 5
+export const SURFACE_STYLES = ["glass", "native"] as const
+export type SurfaceStyle = (typeof SURFACE_STYLES)[number]
+export const GLASS_TONES = ["ember", "ocean", "forest", "rose", "graphite", "custom"] as const
+export type GlassTone = (typeof GLASS_TONES)[number]
+export const AUTO_DELAYS = [500, 800, 1500] as const
+export type AutoDelay = (typeof AUTO_DELAYS)[number]
 
 export const POPOVER_OPACITY_MIN = 50
 export const POPOVER_OPACITY_MAX = 100
@@ -84,6 +122,7 @@ const DEFAULTS: Prefs = {
   from: "auto",
   to: "en",
   autoTranslate: true,
+  autoTranslateDelay: 800,
   pinned: false,
   clipboardOnHotkey: false,
   glossary: [],
@@ -96,7 +135,14 @@ const DEFAULTS: Prefs = {
   workspaceMode: "translate",
   menuBarReadout: "off",
   systemAlerts: [],
-  popoverOpacity: 95,
+  popoverOpacity: 72,
+  surfaceGeneration: 2,
+  surfaceStyle: "glass",
+  glassTone: "ember",
+  customAccent: "#e2601a",
+  favoriteLangs: ["en", "ko", "ja"],
+  rewritePresets: DEFAULT_REWRITE_SELECTION,
+  customRewritePresets: [],
 }
 
 const PREFS_KEY = "prefs"
@@ -135,6 +181,23 @@ export function useSettings() {
     if (merged.provider === "ocp" && merged.baseURL.includes("localhost:3456")) {
       merged.baseURL = merged.baseURL.replace("localhost:3456", "127.0.0.1:3456")
     }
+    // Every build stores the full prefs, so the flat popover's 95% default
+    // was saved for everyone and would hide the glass. Only that old default
+    // moves; any other stored opacity is kept.
+    if ((saved?.surfaceGeneration ?? 1) < 2 && saved?.popoverOpacity === 95) {
+      merged.popoverOpacity = DEFAULTS.popoverOpacity
+    }
+    // A hand-edited or future value falls back to the default look.
+    if (!SURFACE_STYLES.includes(merged.surfaceStyle)) merged.surfaceStyle = DEFAULTS.surfaceStyle
+    if (!GLASS_TONES.includes(merged.glassTone)) merged.glassTone = DEFAULTS.glassTone
+    if (!/^#[0-9a-f]{6}$/i.test(merged.customAccent)) merged.customAccent = DEFAULTS.customAccent
+    if (!AUTO_DELAYS.includes(merged.autoTranslateDelay)) merged.autoTranslateDelay = DEFAULTS.autoTranslateDelay
+    if (!Array.isArray(merged.favoriteLangs)) merged.favoriteLangs = DEFAULTS.favoriteLangs
+    merged.favoriteLangs = [...new Set(merged.favoriteLangs)]
+      .filter((c) => c !== "auto" && LANGS.some((l) => l.code === c))
+      .slice(0, FAVORITE_LANGS_MAX)
+    merged.customRewritePresets = sanitizeCustomPresets(merged.customRewritePresets)
+    merged.rewritePresets = sanitizeRewriteSelection(merged.rewritePresets, merged.customRewritePresets)
     return merged
   })
   // Shared key for OpenRouter / OCP / Custom, and one per provider with its

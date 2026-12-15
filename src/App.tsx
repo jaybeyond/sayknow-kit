@@ -2,9 +2,9 @@ import { lazy, Suspense, useCallback, useEffect, useRef } from "react"
 import { Loader2 } from "lucide-react"
 import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow"
-import { popoverOpacity, useSettings } from "./hooks/useSettings"
+import { popoverOpacity, type Settings, useSettings } from "./hooks/useSettings"
 import { useTheme } from "./hooks/useTheme"
-import { useT } from "./i18n"
+import { useDocumentLang, useT } from "./i18n"
 import { LoginPanel } from "./components/LoginPanel"
 import { BootSplash } from "./components/BootSplash"
 import { TabbedPanel } from "./components/TabbedPanel"
@@ -15,8 +15,26 @@ const SettingsWindow = lazy(() =>
     default: m.SettingsWindow,
   })),
 )
-import { isTauri } from "./lib/runtime"
+import { isMaterialOnly, isTauri } from "./lib/runtime"
 import { monitorConfig } from "./lib/system-monitor"
+
+/** Puts the chosen look and point colour on <html>, for both windows. */
+function useSurfaceStyle({
+  surfaceStyle: style,
+  glassTone,
+  customAccent,
+}: Pick<Settings, "surfaceStyle" | "glassTone" | "customAccent">): boolean {
+  const materialOnly = isMaterialOnly(style)
+  useEffect(() => {
+    const root = document.documentElement
+    root.classList.toggle("surface-native", style === "native")
+    root.classList.toggle("material-only", materialOnly)
+    if (glassTone === "ember") delete root.dataset.tone
+    else root.dataset.tone = glassTone
+    root.style.setProperty("--tone-custom", customAccent)
+  }, [style, materialOnly, glassTone, customAccent])
+  return materialOnly
+}
 
 function isSettingsWindow(): boolean {
   if (typeof window === "undefined") return false
@@ -32,6 +50,8 @@ function MainRoot() {
   const { settings, update, clearKey, isLoggedIn, loaded } = useSettings()
   const { mode: themeMode, setMode: setThemeMode } = useTheme()
   const { t } = useT(settings.uiLocale)
+  useDocumentLang(settings.uiLocale)
+  const materialOnly = useSurfaceStyle(settings)
   const contentRef = useRef<HTMLDivElement>(null)
 
   // Push the tray tooltip and the right-click menu's quit label whenever the
@@ -91,15 +111,19 @@ function MainRoot() {
 
 
   return (
-    // Outer shell — always rendered with full bg/border/shadow so the popover
-    // skin never disappears. Animation lives on the inner content layer. The
-    // background is a flat tint at the user's chosen opacity; a backdrop blur
-    // here cost a full-window filter pass on every repaint.
+    // Outer shell — the glass pane. macOS blurs the desktop behind the window
+    // natively (windowEffects in tauri.conf.json); this lays the tint, at the
+    // user's chosen opacity, and the gradient light over it. A CSS backdrop
+    // blur here would cost a full-window filter pass on every repaint. The
+    // entry animation lives on the inner content layer, so the pane itself
+    // never flickers.
     <div
-      className="h-svh w-svw overflow-hidden rounded-2xl border border-border/50 shadow-2xl ring-1 ring-black/5 dark:ring-white/10"
-      style={{
-        backgroundColor: `color-mix(in oklab, var(--background) ${popoverOpacity(settings.popoverOpacity)}%, transparent)`,
-      }}
+      className="glass-ground glass-window h-svh w-svw overflow-hidden rounded-2xl"
+      style={
+        materialOnly
+          ? undefined
+          : ({ "--glass-tint": `${popoverOpacity(settings.popoverOpacity)}%` } as React.CSSProperties)
+      }
     >
       <div
         ref={contentRef}
@@ -127,6 +151,8 @@ function SettingsRoot() {
   const { settings, update, clearKey, loaded, credentialError, refreshOAuth } =
     useSettings()
   const { mode: themeMode, setMode: setThemeMode } = useTheme()
+  useSurfaceStyle(settings)
+  useDocumentLang(settings.uiLocale)
 
   // Settings window has no logged-out UI of its own; the only visible signal
   // is the main popover flipping back to LoginPanel. To make logout feel

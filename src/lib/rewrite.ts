@@ -6,6 +6,43 @@ export type RewritePreset = {
   instruction: string
 }
 
+
+/** A rewrite the user wrote: shown by its own name, no i18n key. */
+export type CustomRewritePreset = { id: string; label: string; instruction: string }
+export const CUSTOM_REWRITE_MAX = 6
+export const DEFAULT_REWRITE_SELECTION = ["polish", "casual"]
+
+/** Keeps only well-formed entries with a name and an instruction. */
+export function sanitizeCustomPresets(value: unknown): CustomRewritePreset[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  return value
+    .filter(
+      (p): p is CustomRewritePreset =>
+        !!p &&
+        typeof p.id === "string" &&
+        p.id.startsWith("custom-") &&
+        typeof p.label === "string" &&
+        typeof p.instruction === "string",
+    )
+    .filter((p) => !seen.has(p.id) && seen.add(p.id))
+    .slice(0, CUSTOM_REWRITE_MAX)
+    .map(({ id, label, instruction }) => ({ id, label, instruction }))
+}
+
+/** Stored selection minus ids that no longer exist. */
+export function sanitizeRewriteSelection(value: unknown, custom: CustomRewritePreset[]): string[] {
+  if (!Array.isArray(value)) return DEFAULT_REWRITE_SELECTION
+  const known = new Set([...REWRITE_PRESETS.map((p) => p.id), ...custom.map((p) => p.id)])
+  return [...new Set(value.filter((id): id is string => typeof id === "string" && known.has(id)))]
+}
+
+/** One-tap follow-ups on a finished card; they rework that card's text. */
+export const REWRITE_FOLLOW_UPS = [
+  { id: "shorter", labelKey: "rewrite.followShorter", instruction: "Make it shorter. Keep the tone and language." },
+  { id: "politer", labelKey: "rewrite.followPoliter", instruction: "Make it more polite. Keep the language." },
+] as const
+
 /** Retone-style rewrite jobs. Translation stays a separate workspace mode. */
 export const REWRITE_PRESETS: RewritePreset[] = [
   {

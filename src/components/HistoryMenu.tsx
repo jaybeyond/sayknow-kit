@@ -67,7 +67,7 @@ export function HistoryMenu({
       <PopoverContent
         align="end"
         sideOffset={6}
-        className="w-[400px] p-0"
+        className="w-[min(400px,calc(100vw-16px))] p-0"
       >
         <div className="flex items-center gap-1.5 px-2.5 py-1.5">
           <SearchField
@@ -80,7 +80,7 @@ export function HistoryMenu({
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 px-2 text-[10px] text-muted-foreground hover:text-destructive"
+              className="h-7 px-2 text-[11px] text-muted-foreground hover:text-destructive"
               onClick={onClear}
               title={t("history.clearTooltip")}
             >
@@ -113,7 +113,7 @@ export function HistoryMenu({
                   <div className="line-clamp-1 text-muted-foreground">
                     → {e.target}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     {e.pinned && <Pin className="h-2.5 w-2.5 text-foreground/70" />}
                     <span>{timeAgo(e.ts)}</span>
                     <span>·</span>

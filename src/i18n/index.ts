@@ -1,4 +1,4 @@
-import { useCallback } from "react"
+import { useCallback, useLayoutEffect } from "react"
 import { UI_LOCALES, UI_STRINGS, type UILocale } from "./strings"
 
 export type UILocaleSetting = "system" | UILocale
@@ -38,3 +38,13 @@ export function useT(setting: UILocaleSetting): {
 
 export { UI_LOCALES, UI_LOCALE_LABELS } from "./strings"
 export type { UILocale } from "./strings"
+
+/** Tag the document with the UI language, so screen readers pick the right
+ *  voice and `:lang()` rules (Korean-only keep-all, index.css) apply. */
+export function useDocumentLang(setting: UILocaleSetting) {
+  const locale = resolveLocale(setting)
+  // Layout effect: set before the first paint so ja/zh never flash keep-all.
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
+}

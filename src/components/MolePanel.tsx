@@ -17,7 +17,7 @@ type Props = { t: T; active: boolean }
 type Page = "home" | "cache" | "tune" | "apps"
 type ToolPage = Exclude<Page, "home">
 const press = "transition-none active:scale-[0.97] motion-reduce:active:scale-100"
-const listStyle = "rounded-lg border bg-background/40 divide-y"
+const listStyle = "glass-group"
 const pathStyle = "break-all text-[11px] leading-relaxed text-muted-foreground select-text"
 const time = (value: number) => new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 function label(t: T, key: string, fallback: string) { const value = t(key); return value === key ? fallback : value }
@@ -34,10 +34,10 @@ function ErrorNote({ error, t }: { error: string | null; t: T }) {
   </div>
 }
 function Section({ icon: Icon, title, hint, detailsLabel, note, count, children }: { icon: typeof HardDrive; title: string; hint: string; detailsLabel: string; note?: string; count?: number; children: ReactNode }) {
-  return <section aria-label={title} className="space-y-2 border-t pt-3">
-    <div className="flex items-center gap-2 text-[13px] font-semibold"><Icon aria-hidden="true" className="size-4 text-muted-foreground" /><h3>{title}</h3>{count !== undefined && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal tabular-nums text-muted-foreground">{count}</span>}</div>
+  return <section aria-label={title} className="space-y-1.5 pt-2">
+    <div className="flex items-center gap-1.5 px-3 text-[11px] font-medium text-muted-foreground"><Icon aria-hidden="true" className="size-3.5" /><h3>{title}</h3>{count !== undefined && <span className="tabular-nums">· {count}</span>}</div>
     {children}
-    <details className="text-xs leading-relaxed text-muted-foreground">
+    <details className="px-3 text-[11px] leading-relaxed text-muted-foreground">
       <summary className="cursor-pointer">{detailsLabel}</summary>
       <p className="mt-1">{hint}</p>
       {note && <p className="mt-1">{note}</p>}
@@ -46,9 +46,9 @@ function Section({ icon: Icon, title, hint, detailsLabel, note, count, children 
 }
 function ScanState({ state, busy, hideStatus, t }: { state: Pick<SessionState, "updatedAt" | "stale" | "error">; busy: boolean; hideStatus?: boolean; t: T }) {
   return <>
-    {!hideStatus && (busy ? <p role="status" className="text-[11px] text-muted-foreground">{t("tools.mole.scanning")}</p>
-      : state.updatedAt ? <p className="text-[11px] text-muted-foreground">{state.stale ? t("tools.mole.stale") : t("tools.mole.updated").replace("{time}", time(state.updatedAt))}</p>
-        : !state.error && <p className="text-[11px] text-muted-foreground">{t("tools.mole.waiting")}</p>)}
+    {!hideStatus && (busy ? <p role="status" className="px-3 text-[11px] text-muted-foreground">{t("tools.mole.scanning")}</p>
+      : state.updatedAt ? <p className="px-3 text-[11px] tabular-nums text-muted-foreground">{state.stale ? t("tools.mole.stale") : t("tools.mole.updated").replace("{time}", time(state.updatedAt))}</p>
+        : !state.error && <p className="px-3 text-[11px] text-muted-foreground">{t("tools.mole.waiting")}</p>)}
     <ErrorNote error={state.error} t={t} />
   </>
 }
@@ -76,7 +76,7 @@ function RunProgress({ lines, busy, scanning, t }: { lines: string[]; busy: bool
     </details>}
   </section>
 }
-function Empty({ t }: { t: T }) { return <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">{t("tools.mole.empty")}</p> }
+function Empty({ t }: { t: T }) { return <p className="px-3 py-1 text-[12px] text-muted-foreground">{t("tools.mole.empty")}</p> }
 
 /** Rows Mole itself reported as removed; the preview estimate is never shown as freed space. */
 function CleanResult({ session, t }: { session: SessionState; t: T }) {
@@ -181,8 +181,8 @@ export function MolePanel({ t, active }: Props) {
   return <div className="flex min-h-0 flex-1 flex-col">
     {/* The page bar sits under the tool tabs, outside the scrolled page, so nothing scrolls between them.
         The tools header already refreshes these scans, so the bar carries no second refresh button. */}
-    <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-muted/30 px-2.5" data-mole-toolbar>
-      {page === "home" ? <h2 className="truncate text-sm font-semibold">{t("tools.mole.title")}</h2> : <Button ref={back} size="sm" variant="ghost" className={`-ml-2 h-7 text-xs ${press}`} onClick={() => setPage("home")}>
+    <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-muted/30 px-3" data-mole-toolbar>
+      {page === "home" ? <h2 className="truncate text-[13px] font-semibold">{t("tools.mole.title")}</h2> : <Button ref={back} size="sm" variant="ghost" className={`-ml-2 h-7 text-xs ${press}`} onClick={() => setPage("home")}>
         <ChevronLeft aria-hidden="true" className="size-3.5" />{t("tools.mole.back")}
       </Button>}
       {page === "cache" && <Button size="sm" variant="secondary" className={`h-7 text-xs ${press}`} disabled={disabled || sessions.cache.stale || !sessions.cache.updatedAt} onClick={(event) => { origin.current = event.currentTarget; setConfirmAction({ action: "clean", snapshot: sessions.cache }) }}>
@@ -192,24 +192,24 @@ export function MolePanel({ t, active }: Props) {
         <SlidersHorizontal aria-hidden="true" className="size-3.5" />{t("tools.mole.optimizeNow")}
       </Button>}
     </header>
-    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto p-2.5" data-tools-scroll>
+    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto break-keep p-3" data-tools-scroll>
     <div className="space-y-3" data-testid="mole-panel">
-    {info === "loading" && <p role="status" className="text-xs text-muted-foreground">{t("tools.mole.detecting")}</p>}
-    {info !== "loading" && !info && <div className="rounded-lg border bg-muted/30 p-3 text-xs"><p>{t("tools.mole.missing")}</p><code className="mt-2 block select-text">brew install mole</code></div>}
-    {info !== "loading" && info && !info.supported && <p className="rounded-lg border bg-muted/30 p-3 text-xs">{t("tools.mole.unsupported").replace("{required}", info.required_version).replace("{found}", info.version)}</p>}
+    {info === "loading" && <p role="status" className="px-3 text-[12px] text-muted-foreground">{t("tools.mole.detecting")}</p>}
+    {info !== "loading" && !info && <div className="glass-group"><div className="px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground"><p>{t("tools.mole.missing")}</p><code className="mt-2 inline-block rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[12px] text-foreground select-text">brew install mole</code></div></div>}
+    {info !== "loading" && info && !info.supported && <p className="glass-group px-3 py-2.5 text-[12px] leading-relaxed text-muted-foreground">{t("tools.mole.unsupported").replace("{required}", info.required_version).replace("{found}", info.version)}</p>}
     <ErrorNote error={state.detectionError ?? actionError} t={t} />
     {progressId && <RunProgress lines={sessions[progressId].progress} busy={busy === progressId} scanning={state.refreshing} t={t} />}
 
     {page === "home" && <>
-    <nav aria-label={t("tools.mole.moreTools")} className="space-y-1.5">
+    <nav aria-label={t("tools.mole.moreTools")} className="glass-group">
       {tools.map((tool) => <button key={tool.page} ref={(node) => { pageButtons.current[tool.page] = node }} type="button" onClick={() => openPage(tool.page)}
-        className={`flex w-full items-center gap-2 rounded-lg border bg-background/40 px-3 py-2 text-left hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring ${press}`}>
+        className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring active:scale-[0.99] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:bg-foreground/[0.04]">
         <tool.icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 text-xs font-medium">{tool.title}</span>
-        {tool.busy ? <span className="text-[11px] text-muted-foreground">{t(state.refreshing ? "tools.mole.scanning" : "tools.mole.running")}</span>
-          : tool.summary && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{tool.summary}</span>}
-        {tool.count !== undefined && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground">{tool.count}</span>}
-        <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 text-[13px]">{tool.title}</span>
+        {tool.busy ? <span className="text-[12px] text-muted-foreground">{t(state.refreshing ? "tools.mole.scanning" : "tools.mole.running")}</span>
+          : tool.summary && <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground">{tool.summary}</span>}
+        {tool.count !== undefined && <span className="text-[12px] tabular-nums text-muted-foreground">{tool.count}</span>}
+        <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/60" />
       </button>)}
     </nav>
     <Section icon={HardDrive} title={t("tools.mole.session.disk")} hint={t("tools.mole.session.diskHint")} detailsLabel={t("tools.mole.technical")} note={`${t("tools.mole.intro")} ${t("tools.mole.diskOverlap")}`} count={sessions.disk.analyze?.entries.length}>
@@ -222,7 +222,7 @@ export function MolePanel({ t, active }: Props) {
       <ScanState state={sessions.cache} busy={busy === "cache"} hideStatus={busy === "cache"} t={t} />
       {state.fullDiskAccess === false && <FullDiskAccessNote t={t} run={execute} />}
       {sessions.cache.result && <CleanResult session={sessions.cache} t={t} />}
-      {sessions.cache.scanResult && <div className="rounded-lg bg-muted/40 px-3 py-2.5">
+      {sessions.cache.scanResult && <div className="glass-group px-3 py-2.5">
         <div className="text-[11px] text-muted-foreground">{t("tools.mole.expected")}</div>
         <div className="mt-0.5 text-xl font-semibold tabular-nums">{sessions.cache.scanResult.bytes !== null ? formatBytes(sessions.cache.scanResult.bytes, 1000) : t("tools.mole.unknownSize")}</div>
         {sessions.cache.scanResult.partial && <p className="mt-1 text-[11px] text-muted-foreground">{t("tools.mole.partialEstimate")}</p>}
@@ -243,9 +243,9 @@ export function MolePanel({ t, active }: Props) {
       <ScanState state={apps} busy={busy === "apps"} t={t} />
       <Input ref={search} aria-label={t("tools.mole.searchApps")} placeholder={t("tools.mole.searchApps")} value={query} onChange={(event) => setQuery(event.target.value)} className="h-8 text-xs" />
       {filteredApps.length ? <ul aria-label={t("tools.mole.appsHeading")} className={listStyle}>
-        {filteredApps.map((app) => <li key={app.id} className="p-3">
+        {filteredApps.map((app) => <li key={app.id} className="px-3 py-2.5">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0"><p className="break-words text-xs font-medium">{app.name}</p><p className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">{app.size_label || t("tools.mole.unknownSize")} · {app.source}</p></div>
+            <div className="min-w-0"><p className="break-words text-[13px] font-medium">{app.name}</p><p className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">{app.size_label || t("tools.mole.unknownSize")} · {app.source}</p></div>
             <Button size="sm" variant="outline" className={`h-7 text-[11px] ${press}`} aria-label={`${app.name} · ${t("tools.mole.reviewApp")} · ${app.path}`} disabled={disabled || apps.stale || !!app.blocked_reason} onClick={(event) => {
               origin.current = event.currentTarget
               setSelected([])
@@ -256,7 +256,7 @@ export function MolePanel({ t, active }: Props) {
           {app.resolved_path && app.resolved_path !== app.path && <p className={`mt-1 ${pathStyle}`}><span className="font-medium">{t("tools.mole.resolvedPath")}: </span>{app.resolved_path}</p>}
           {app.blocked_reason && <p className="mt-1 text-[11px] text-muted-foreground">{errorLabel(app.blocked_reason, t)}</p>}
         </li>)}
-      </ul> : query ? <p className="p-3 text-xs text-muted-foreground">{t("tools.mole.noApps")}</p> : <Empty t={t} />}
+      </ul> : query ? <p className="px-3 py-1 text-[12px] text-muted-foreground">{t("tools.mole.noApps")}</p> : <Empty t={t} />}
       <ErrorNote error={state.removalError} t={t} />
       {state.removalResult && <div role="status" className="rounded-lg border p-3 text-xs">
         <p className="font-medium">{state.removalResult.items.length > 0 && !state.removalResult.stopped_reason && state.removalResult.items.every((row) => row.status === "moved" && !row.error) ? t("tools.mole.removeDone") : t("tools.mole.removePartial")}</p>
@@ -272,8 +272,8 @@ export function MolePanel({ t, active }: Props) {
     </div>
 
     <Dialog open={confirmAction !== null} onOpenChange={(open) => { if (!open) setConfirmAction(null) }}>
-      <DialogContent animate={false} showCloseButton={false} className="w-[420px] max-h-[85vh] gap-3 overflow-y-auto p-4" onOpenAutoFocus={(event) => { event.preventDefault(); cancel.current?.focus() }} onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus() }}>
-        <DialogHeader className="text-left"><DialogTitle className="text-sm leading-relaxed">{t(confirmAction?.action === "clean" ? "tools.mole.cleanConfirm" : "tools.mole.optimizeConfirm")}</DialogTitle><DialogDescription className="text-xs leading-relaxed">{t(confirmAction?.action === "clean" ? "tools.mole.cleanWarning" : "tools.mole.optimizeWarning")}</DialogDescription></DialogHeader>
+      <DialogContent animate={false} showCloseButton={false} className="w-[420px] max-h-[85vh] gap-3 overflow-y-auto break-keep p-4" onOpenAutoFocus={(event) => { event.preventDefault(); cancel.current?.focus() }} onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus() }}>
+        <DialogHeader className="text-left"><DialogTitle className="text-[15px] leading-snug">{t(confirmAction?.action === "clean" ? "tools.mole.cleanConfirm" : "tools.mole.optimizeConfirm")}</DialogTitle><DialogDescription className="text-[12px] leading-relaxed">{t(confirmAction?.action === "clean" ? "tools.mole.cleanWarning" : "tools.mole.optimizeWarning")}</DialogDescription></DialogHeader>
         <p className="text-xs leading-relaxed text-muted-foreground">{t("tools.mole.previewWarning")}</p>
         {!canConfirm && <p className="text-xs text-destructive">{t("tools.mole.stale")}</p>}
         <DialogFooter className="flex-row flex-wrap gap-2">
@@ -289,8 +289,8 @@ export function MolePanel({ t, active }: Props) {
     </Dialog>
 
     <Dialog open={state.selectedApp !== null} onOpenChange={(open) => { if (!open && !acting) closeRemoval() }}>
-      <DialogContent animate={false} showCloseButton={false} className="w-[440px] max-h-[88vh] gap-3 overflow-y-auto p-4" onOpenAutoFocus={(event) => { event.preventDefault(); cancel.current?.focus() }} onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus() }} onEscapeKeyDown={(event) => { if (acting) event.preventDefault() }} onInteractOutside={(event) => { if (acting) event.preventDefault() }}>
-        <DialogHeader className="text-left"><DialogTitle className="break-words text-sm leading-relaxed">{t("tools.mole.removeHeading").replace("{name}", state.selectedApp?.name ?? "")}</DialogTitle><DialogDescription className="text-xs leading-relaxed">{t("tools.mole.relatedHint")}</DialogDescription></DialogHeader>
+      <DialogContent animate={false} showCloseButton={false} className="w-[440px] max-h-[88vh] gap-3 overflow-y-auto break-keep p-4" onOpenAutoFocus={(event) => { event.preventDefault(); cancel.current?.focus() }} onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus() }} onEscapeKeyDown={(event) => { if (acting) event.preventDefault() }} onInteractOutside={(event) => { if (acting) event.preventDefault() }}>
+        <DialogHeader className="text-left"><DialogTitle className="break-words text-[15px] leading-snug">{t("tools.mole.removeHeading").replace("{name}", state.selectedApp?.name ?? "")}</DialogTitle><DialogDescription className="text-[12px] leading-relaxed">{t("tools.mole.relatedHint")}</DialogDescription></DialogHeader>
         <ErrorNote error={state.previewError} t={t} />
         {busy === "preview" && <p role="status" className="text-xs text-muted-foreground">{t("tools.mole.scanning")}</p>}
         {preview && <>
@@ -334,10 +334,10 @@ function DiskList({ analyze, t }: { analyze: MoleAnalyze; t: T }) {
   const entries = [...analyze.entries].sort((a, b) => b.size - a.size)
   const max = Math.max(1, ...entries.map((entry) => entry.size))
   if (!entries.length) return <Empty t={t} />
-  return <ul aria-label={t("tools.mole.session.disk")} className={listStyle}>{entries.map((entry) => <li key={`${entry.path}:${entry.name}`} className="px-3 py-2">
-    <div className="flex items-center justify-between gap-2 text-xs"><span className="flex min-w-0 items-center gap-1.5 break-words"><Folder aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />{entry.name}</span><span className="shrink-0 tabular-nums text-muted-foreground">{formatBytes(entry.size, 1000)}</span></div>
+  return <ul aria-label={t("tools.mole.session.disk")} className={listStyle}>{entries.map((entry) => <li key={`${entry.path}:${entry.name}`} className="px-3 py-2.5">
+    <div className="flex items-center justify-between gap-2 text-[13px]"><span className="flex min-w-0 items-center gap-1.5 break-words"><Folder aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />{entry.name}</span><span className="shrink-0 tabular-nums text-muted-foreground">{formatBytes(entry.size, 1000)}</span></div>
     <p className={`mt-1 ${pathStyle}`}>{entry.path}</p>
-    <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary/50" style={{ width: `${entry.size / max * 100}%` }} /></div>
+    <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-foreground/10"><div className="h-full rounded-full bg-primary/60" style={{ width: `${entry.size / max * 100}%` }} /></div>
   </li>)}</ul>
 }
 function CleanList({ items, t }: { items: CleanPreviewItem[]; t: T }) {
@@ -349,11 +349,11 @@ function CleanList({ items, t }: { items: CleanPreviewItem[]; t: T }) {
     else groups.set(item.section, [item])
   }
   return <div role="region" aria-label={t("tools.mole.session.cache")} className={listStyle}>
-    {[...groups].map(([section, rows]) => <div key={section} className="p-3">
+    {[...groups].map(([section, rows]) => <div key={section} className="px-3 py-2.5">
       <h4 className="mb-2 text-[11px] font-medium text-muted-foreground">{label(t, `tools.mole.section.${section}`, section)}</h4>
       <ul className="space-y-2">{rows.map((item) => <li key={item.id}>
-        <details className="group text-xs">
-          <summary className="flex cursor-pointer items-start gap-2"><ChevronRight aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-muted-foreground group-open:rotate-90" /><span className="min-w-0 flex-1 break-words">{label(t, `tools.mole.item.${item.name}`, item.name)}</span><span className="shrink-0 tabular-nums text-muted-foreground">{item.status === "skipped" ? t("tools.mole.status.skipped") : item.bytes !== null ? formatBytes(item.bytes, 1000) : "—"}</span></summary>
+        <details className="group text-[13px]">
+          <summary className="flex cursor-pointer items-start gap-2"><ChevronRight aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-open:rotate-90 motion-reduce:transition-none" /><span className="min-w-0 flex-1 break-words">{label(t, `tools.mole.item.${item.name}`, item.name)}</span><span className="shrink-0 tabular-nums text-muted-foreground">{item.status === "skipped" ? t("tools.mole.status.skipped") : item.bytes !== null ? formatBytes(item.bytes, 1000) : "—"}</span></summary>
           <p className="mt-1 break-words text-[11px] leading-relaxed text-muted-foreground select-text">{item.detail}</p>
         </details>
         {item.status === "manual" && <p className="mt-0.5 text-[11px] text-muted-foreground">{t("tools.mole.manual")}</p>}
@@ -363,9 +363,9 @@ function CleanList({ items, t }: { items: CleanPreviewItem[]; t: T }) {
 }
 function MaintenanceList({ tasks, t }: { tasks: MaintenanceTask[]; t: T }) {
   if (!tasks.length) return <Empty t={t} />
-  return <ul aria-label={t("tools.mole.session.tune")} className={listStyle}>{tasks.map((task) => <li key={task.id} className="px-3 py-2">
-    <details className="group text-xs">
-      <summary className="flex cursor-pointer items-start gap-2"><ChevronRight aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-muted-foreground group-open:rotate-90" /><span className="min-w-0 flex-1 font-medium">{label(t, `tools.mole.task.${task.id}.title`, task.name)}</span><span className="shrink-0 text-[11px] text-muted-foreground">{t(`tools.mole.status.${task.status}`)}</span></summary>
+  return <ul aria-label={t("tools.mole.session.tune")} className={listStyle}>{tasks.map((task) => <li key={task.id} className="px-3 py-2.5">
+    <details className="group text-[13px]">
+      <summary className="flex cursor-pointer items-start gap-2"><ChevronRight aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-open:rotate-90 motion-reduce:transition-none" /><span className="min-w-0 flex-1 font-medium">{label(t, `tools.mole.task.${task.id}.title`, task.name)}</span><span className="shrink-0 text-[11px] text-muted-foreground">{t(`tools.mole.status.${task.status}`)}</span></summary>
       {MAINTENANCE_IDS[task.name] && <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{t(`tools.mole.task.${task.id}.hint`)}</p>}
       <ul className="mt-1 space-y-1 text-[11px] text-muted-foreground">{task.details.map((line, index) => <li key={index} className="break-words select-text">{line}</li>)}</ul>
     </details>

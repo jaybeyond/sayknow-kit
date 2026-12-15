@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { useMemo, type ReactNode } from "react"
 import { Gauge, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useAgentUsage } from "@/hooks/useAgentUsage"
@@ -80,21 +80,20 @@ export function UsagePanel({ settings, active }: Props) {
     <Button
       variant="ghost"
       size="sm"
-      className="h-6 px-2 text-[11px]"
+      className="h-7 w-7 px-0 text-muted-foreground active:scale-[0.97] motion-reduce:active:scale-100"
       onClick={() => void refresh(true)}
       disabled={loading}
       title={t("usage.refresh")}
     >
-      <RefreshCw className={cn("h-3 w-3", loading && "animate-spin")} />
+      <RefreshCw className={cn("size-3.5", loading && "animate-spin motion-reduce:animate-none")} />
     </Button>
   )
 
   const body = (
     <>
       {/* This app's own API spend — separate from the CLI agents below. */}
-      <section className="rounded-lg border bg-muted/30 p-2.5">
-        <div className="mb-1.5 text-[11px] font-medium">{t("usage.appOwn")}</div>
-        <div className="grid grid-cols-2 gap-2">
+      <Group label={t("usage.appOwn")}>
+        <div className="grid grid-cols-2 gap-3 px-3 py-2.5">
           <Stat
             label={t("usage.window.today")}
             value={formatAppTokens(
@@ -124,7 +123,7 @@ export function UsagePanel({ settings, active }: Props) {
             showCost
           />
         )}
-      </section>
+      </Group>
 
       {(deepl || deeplError) && (
         <DeeplCard usage={deepl} error={deeplError} t={t} />
@@ -141,18 +140,18 @@ export function UsagePanel({ settings, active }: Props) {
       ))}
 
       {agents.length === 0 && loading && (
-        <div className="py-8 text-center text-xs text-muted-foreground">
+        <div className="py-8 text-center text-[12px] text-muted-foreground">
           <Shimmer text={t("usage.scanning")} />
         </div>
       )}
 
       {error && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-[11px] text-destructive">
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[12px] text-destructive">
           {error}
         </div>
       )}
 
-      <p className="px-0.5 pt-0.5 text-[10px] leading-relaxed text-muted-foreground">
+      <p className="px-3 text-[11px] leading-relaxed text-muted-foreground">
         {t("usage.sourceNote")}
       </p>
     </>
@@ -161,17 +160,17 @@ export function UsagePanel({ settings, active }: Props) {
   // The Tools panel owns the scroll container and the outer padding, so only
   // the heading row and the cards belong here.
   return (
-    <section aria-label={t("usage.heading")} className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium">
-          <Gauge className="h-3.5 w-3.5" />
+    <section aria-label={t("usage.heading")} className="space-y-4">
+      <div className="flex items-center justify-between gap-2 pl-3 pr-1">
+        <div className="flex items-center gap-1.5 text-[13px] font-semibold">
+          <Gauge aria-hidden="true" className="size-4 text-muted-foreground" />
           {t("usage.heading")}
         </div>
         <div className="flex min-w-0 items-center gap-1">
           {/* How fresh the numbers are, so a stale screen can be told from a quiet day.
               The spinning refresh icon shows a scan in flight; the time stays put. */}
           {scannedAt !== null && (
-            <span className="truncate text-[10px] tabular-nums text-muted-foreground">
+            <span className="truncate text-[11px] tabular-nums text-muted-foreground">
               {t("usage.updated").replace("{time}", formatClock(scannedAt))}
             </span>
           )}
@@ -203,10 +202,9 @@ function DeeplCard({
 }) {
   if (!usage) {
     return (
-      <section className="rounded-lg border p-2.5">
-        <div className="mb-1 text-xs font-medium">DeepL</div>
-        <p className="text-[11px] text-destructive">{error}</p>
-      </section>
+      <Group label="DeepL">
+        <p className="px-3 py-2.5 text-[12px] text-destructive">{error}</p>
+      </Group>
     )
   }
   // "No limit" comes back as 1e12; a bar against that is meaningless.
@@ -217,54 +215,47 @@ function DeeplCard({
   const left = capped ? usage.characterLimit - usage.characterCount : null
 
   return (
-    <section className="rounded-lg border p-2.5">
-      <div className="mb-2 flex items-baseline justify-between gap-2">
-        <span className="text-xs font-medium">DeepL</span>
-        <span className="text-[10px] text-muted-foreground">
-          {t(
-            usage.plan === "free"
-              ? "usage.deepl.planFree"
-              : "usage.deepl.planPro",
-          )}{" "}
-          · {t("usage.deepl.live")}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-3 gap-1.5">
-        <Stat
-          label={t("usage.deepl.used")}
-          value={formatCharacters(usage.characterCount)}
-          accent
-        />
-        <Stat
-          label={t("usage.deepl.limit")}
-          value={formatCharacters(usage.characterLimit)}
-        />
-        <Stat
-          label={t("usage.deepl.left")}
-          value={left === null ? "∞" : formatCharacters(left)}
-          sub={pct === null ? undefined : `${pct.toFixed(1)}%`}
-        />
-      </div>
-
-      {pct !== null && (
-        <div className="mt-2 h-1 overflow-hidden rounded-full bg-border">
-          <div
-            className={cn(
-              "h-full",
-              pct >= 90 ? "bg-destructive" : "bg-primary",
-            )}
-            style={{ width: `${pct}%` }}
+    <Group
+      label="DeepL"
+      meta={`${t(usage.plan === "free" ? "usage.deepl.planFree" : "usage.deepl.planPro")} · ${t("usage.deepl.live")}`}
+    >
+      <div className="px-3 py-2.5">
+        <div className="grid grid-cols-3 gap-3">
+          <Stat
+            label={t("usage.deepl.used")}
+            value={formatCharacters(usage.characterCount)}
+            accent
+          />
+          <Stat
+            label={t("usage.deepl.limit")}
+            value={formatCharacters(usage.characterLimit)}
+          />
+          <Stat
+            label={t("usage.deepl.left")}
+            value={left === null ? "∞" : formatCharacters(left)}
+            sub={pct === null ? undefined : `${pct.toFixed(1)}%`}
           />
         </div>
-      )}
 
-      <p className="mt-1.5 text-[10px] leading-snug text-muted-foreground">
-        {pct !== null && pct >= 90
-          ? t("usage.deepl.nearLimit")
-          : t("usage.deepl.body")}
-      </p>
-    </section>
+        {pct !== null && (
+          <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-foreground/10">
+            <div
+              className={cn(
+                "h-full",
+                pct >= 90 ? "bg-destructive" : "bg-primary",
+              )}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        )}
+
+        <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
+          {pct !== null && pct >= 90
+            ? t("usage.deepl.nearLimit")
+            : t("usage.deepl.body")}
+        </p>
+      </div>
+    </Group>
   )
 }
 
@@ -304,21 +295,16 @@ function AgentCard({
   const hasAny = Object.keys(agent.hours).length > 0
 
   return (
-    <section className="rounded-lg border p-2.5">
-      <div className="mb-2 flex items-baseline justify-between gap-2">
-        <span className="text-xs font-medium">{agent.label}</span>
-        <span className="text-[10px] text-muted-foreground">
-          {/* Last activity is the most useful fact even when every window
-              reads zero, so it outranks the empty-state label. */}
-          {lastActive ??
-            (agent.detected ? t("usage.noRecent") : t("usage.notDetected"))}
-        </span>
-      </div>
-
+    <Group
+      label={agent.label}
+      // Last activity is the most useful fact even when every window reads
+      // zero, so it outranks the empty-state label.
+      meta={lastActive ?? (agent.detected ? t("usage.noRecent") : t("usage.notDetected"))}
+    >
       {agent.detected && hasAny ? (
         <>
           {agent.auth?.expired && (
-            <p className="mb-2 rounded-md bg-destructive/10 px-2 py-1 text-[10px] text-destructive">
+            <p className="px-3 py-2 text-[12px] text-destructive">
               {t("usage.auth.expired")} · {agent.auth.expires_at.slice(0, 10)}
             </p>
           )}
@@ -338,36 +324,44 @@ function AgentCard({
             />
           )}
 
-          <div className="mt-2 grid grid-cols-3 gap-1.5">
-            <Stat
-              label={t("usage.window.today")}
-              value={formatTokens(w.today.total)}
-              sub={agent.has_cost ? formatUsd(w.today.cost_usd) : undefined}
-            />
-            <Stat
-              label={t("usage.window.week")}
-              value={formatTokens(w.week.total)}
-              sub={agent.has_cost ? formatUsd(w.week.cost_usd) : undefined}
-            />
-            <Stat
-              label={t("usage.window.month")}
-              value={formatTokens(w.month.total)}
-              sub={agent.has_cost ? formatUsd(w.month.cost_usd) : undefined}
-            />
-          </div>
-
-          {/* 24h shape — relative bars, no axis. Enough to spot a burn spike. */}
-          <div className="mt-2 flex h-6 items-end gap-[1px]">
-            {spark.map((s) => (
-              <div
-                key={s.key}
-                title={`${s.key}Z · ${formatTokens(s.bucket.total)}`}
-                className="flex-1 rounded-sm bg-primary/25"
-                style={{
-                  height: `${Math.max(2, (s.bucket.total / peak) * 100)}%`,
-                }}
+          <div className="px-3 py-2.5">
+            <div className="grid grid-cols-3 gap-3">
+              <Stat
+                label={t("usage.window.today")}
+                value={formatTokens(w.today.total)}
+                sub={agent.has_cost ? formatUsd(w.today.cost_usd) : undefined}
               />
-            ))}
+              <Stat
+                label={t("usage.window.week")}
+                value={formatTokens(w.week.total)}
+                sub={agent.has_cost ? formatUsd(w.week.cost_usd) : undefined}
+              />
+              <Stat
+                label={t("usage.window.month")}
+                value={formatTokens(w.month.total)}
+                sub={agent.has_cost ? formatUsd(w.month.cost_usd) : undefined}
+              />
+            </div>
+
+            {/* 24h shape — relative bars, no axis. Enough to spot a burn spike. */}
+            <div className="mt-2.5 flex h-6 items-end gap-[1px]">
+              {spark.map((s) => (
+                <div
+                  key={s.key}
+                  title={`${s.key}Z · ${formatTokens(s.bucket.total)}`}
+                  className="flex-1 rounded-sm bg-primary/25"
+                  style={{
+                    height: `${Math.max(2, (s.bucket.total / peak) * 100)}%`,
+                  }}
+                />
+              ))}
+            </div>
+
+            {!agent.has_cost && (
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                {t("usage.tokensOnly")}
+              </p>
+            )}
           </div>
 
           {models.length > 0 && (
@@ -377,19 +371,13 @@ function AgentCard({
               formatTokens={formatTokens}
             />
           )}
-
-          {!agent.has_cost && (
-            <p className="mt-1.5 text-[10px] text-muted-foreground">
-              {t("usage.tokensOnly")}
-            </p>
-          )}
         </>
       ) : (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="px-3 py-2.5 text-[12px] text-muted-foreground">
           {agent.detected ? t("usage.noRecentBody") : t("usage.notDetectedBody")}
         </p>
       )}
-    </section>
+    </Group>
   )
 }
 
@@ -417,13 +405,9 @@ function BlockRow({
 }) {
   if (!block) {
     return (
-      <div className="rounded-md bg-muted/40 px-2 py-1.5">
-        <div className="text-[10px] text-muted-foreground">
-          {t("usage.block.label")}
-        </div>
-        <div className="text-[11px] text-muted-foreground">
-          {t("usage.block.idle")}
-        </div>
+      <div className="flex items-baseline justify-between gap-3 px-3 py-2.5">
+        <span className="text-[13px]">{t("usage.block.label")}</span>
+        <span className="text-[12px] text-muted-foreground">{t("usage.block.idle")}</span>
       </div>
     )
   }
@@ -432,32 +416,30 @@ function BlockRow({
   const pct = Math.min(100, Math.max(0, (elapsed / span) * 100))
   const rate = burnRate(block, nowMs)
   return (
-    <div className="rounded-md bg-muted/40 px-2 py-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[10px] text-muted-foreground">
-          {t("usage.block.label")}
-        </span>
-        <span className="text-[10px] tabular-nums text-muted-foreground">
+    <div className="px-3 py-2.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[13px]">{t("usage.block.label")}</span>
+        <span className="text-[12px] tabular-nums text-muted-foreground">
           {t("usage.block.remaining")} {formatRemaining(block.endMs - nowMs, t)}
         </span>
       </div>
-      <div className="mt-0.5 flex items-baseline gap-2">
-        <span className="text-sm font-semibold tabular-nums text-primary">
+      <div className="mt-1 flex items-baseline gap-2">
+        <span className="text-[15px] font-semibold tabular-nums">
           {formatTokens(block.bucket.total)}
         </span>
         {hasCost && (
-          <span className="text-[11px] tabular-nums text-muted-foreground">
+          <span className="text-[12px] tabular-nums text-muted-foreground">
             {formatUsd(block.bucket.cost_usd)}
           </span>
         )}
-        <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
+        <span className="ml-auto text-[12px] tabular-nums text-muted-foreground">
           {formatTokens(Math.round(rate))}/{t("usage.unit.min")}
         </span>
       </div>
       {/* Elapsed share of the 5-hour window, not a quota bar — these agents
           don't publish a quota to measure against. */}
-      <div className="mt-1 h-1 overflow-hidden rounded-full bg-border">
-        <div className="h-full bg-primary/50" style={{ width: `${pct}%` }} />
+      <div className="mt-2 h-1 overflow-hidden rounded-full bg-foreground/10">
+        <div className="h-full bg-primary/60" style={{ width: `${pct}%` }} />
       </div>
     </div>
   )
@@ -517,27 +499,27 @@ function RateLimitRows({
   const fromLive = limits.source === "live_api"
 
   return (
-    <div className="rounded-md bg-muted/40 px-2 py-1.5">
-      <div className="mb-1 flex items-baseline justify-between gap-2">
-        <span className="text-[10px] text-muted-foreground">
+    <div className="px-3 py-2.5">
+      <div className="mb-1.5 flex items-baseline justify-between gap-3">
+        <span className="text-[11px] text-muted-foreground">
           {allExpired ? t("usage.limit.lastSeen") : t("usage.limit.label")}
           {fromApp ? ` · ${t("usage.limit.fromClaudeApp")}` : ""}
           {fromLive ? ` · ${t("usage.deepl.live")}` : ""}
           {limits.plan_type ? ` · ${limits.plan_type}` : ""}
         </span>
-        <span className="text-[10px] tabular-nums text-muted-foreground">
+        <span className="text-[11px] tabular-nums text-muted-foreground">
           {formatCapturedAt(limits.captured_at)}
         </span>
       </div>
       {rows.map((r) => {
         const expired = !current(r.w)
         return (
-          <div key={r.label} className="mb-1 last:mb-0">
-            <div className="flex items-baseline justify-between gap-2 text-[10px]">
-              <span className="text-muted-foreground">{r.label}</span>
+          <div key={r.label} className="mb-2 last:mb-0">
+            <div className="flex items-baseline justify-between gap-3 text-[13px]">
+              <span>{r.label}</span>
               <span
                 className={cn(
-                  "tabular-nums",
+                  "font-medium tabular-nums",
                   expired && "text-muted-foreground line-through",
                 )}
               >
@@ -546,12 +528,12 @@ function RateLimitRows({
             </div>
             {expired ? (
               // No bar: a filled bar reads as "this is where you are now".
-              <div className="text-[10px] text-muted-foreground">
+              <div className="text-[12px] text-muted-foreground">
                 {t("usage.limit.notCurrent")}
               </div>
             ) : (
               <>
-                <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-border">
+                <div className="mt-1 h-1 overflow-hidden rounded-full bg-foreground/10">
                   <div
                     className={cn(
                       "h-full",
@@ -562,7 +544,7 @@ function RateLimitRows({
                 </div>
                 {/* An unknown reset gets no countdown rather than a made-up one. */}
                 {r.w.resets_at > 0 && (
-                  <div className="mt-0.5 text-right text-[10px] tabular-nums text-muted-foreground">
+                  <div className="mt-0.5 text-right text-[11px] tabular-nums text-muted-foreground">
                     {r.w.resets_estimated
                       ? t("usage.limit.resetInAbout")
                       : t("usage.limit.resetIn")}{" "}
@@ -575,7 +557,7 @@ function RateLimitRows({
         )
       })}
       {(allExpired || fromApp) && (
-        <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
+        <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
           {fromApp
             ? t("usage.limit.claudeAppHint")
             : authExpired
@@ -600,17 +582,17 @@ function Stat({
 }) {
   return (
     <div>
-      <div className="text-[10px] text-muted-foreground">{label}</div>
+      <div className="text-[11px] text-muted-foreground">{label}</div>
       <div
         className={cn(
-          "text-sm font-semibold tabular-nums",
-          accent && "text-primary",
+          "mt-0.5 text-[15px] font-semibold tabular-nums",
+          accent && "text-primary-text",
         )}
       >
         {value}
       </div>
       {sub && (
-        <div className="text-[10px] tabular-nums text-muted-foreground">{sub}</div>
+        <div className="text-[11px] tabular-nums text-muted-foreground">{sub}</div>
       )}
     </div>
   )
@@ -634,8 +616,8 @@ function ModelBreakdown({
 }) {
   const max = Math.max(1, ...rows.map((r) => r.tokens))
   return (
-    <div className="mt-2 space-y-1.5">
-      <div className="text-[10px] text-muted-foreground">{t("usage.models")}</div>
+    <div className="space-y-2 px-3 py-2.5">
+      <div className="text-[11px] text-muted-foreground">{t("usage.models")}</div>
       {rows.slice(0, 8).map((row) => {
         const prompt = row.promptTokens ?? 0
         const completion = row.completionTokens ?? 0
@@ -643,14 +625,14 @@ function ModelBreakdown({
         const promptPct = known > 0 ? (prompt / known) * 100 : 100
         return (
           <div key={row.model}>
-            <div className="mb-0.5 flex items-baseline justify-between gap-2 text-[11px]">
+            <div className="mb-1 flex items-baseline justify-between gap-3 text-[12px]">
               <span className="min-w-0 truncate font-medium">{shortenModelName(row.model)}</span>
               <span className="shrink-0 tabular-nums text-muted-foreground">
                 {formatTokens(row.tokens)}
                 {showCost && row.costUsd != null ? ` · ${formatCost(row.costUsd)}` : ""}
               </span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div className="h-1.5 overflow-hidden rounded-full bg-foreground/10">
               <div
                 className="flex h-full"
                 style={{ width: `${Math.max(6, (row.tokens / max) * 100)}%` }}
@@ -660,7 +642,7 @@ function ModelBreakdown({
               </div>
             </div>
             {known > 0 && (
-              <div className="mt-0.5 flex gap-2 text-[10px] text-muted-foreground">
+              <div className="mt-0.5 flex gap-2 text-[11px] text-muted-foreground">
                 <span>
                   {t("usage.model.input")} {formatTokens(prompt)}
                 </span>
@@ -673,5 +655,18 @@ function ModelBreakdown({
         )
       })}
     </div>
+  )
+}
+
+/** One inset-grouped sheet with its label above, inset to the row text. */
+function Group({ label, meta, children }: { label: string; meta?: string; children: ReactNode }) {
+  return (
+    <section className="space-y-1.5">
+      <div className="flex items-baseline justify-between gap-3 px-3 text-[11px] text-muted-foreground">
+        <span className="min-w-0 truncate font-medium">{label}</span>
+        {meta && <span className="shrink-0 tabular-nums">{meta}</span>}
+      </div>
+      <div className="glass-group">{children}</div>
+    </section>
   )
 }

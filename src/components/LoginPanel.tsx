@@ -243,7 +243,7 @@ export function LoginPanel({ update, uiLocale }: Props) {
           <button
             type="button"
             onClick={() => openExternal(keyUrl)}
-            className="mt-2 inline-flex w-full items-center justify-center gap-1 text-[10px] text-muted-foreground hover:text-foreground"
+            className="mt-2 inline-flex w-full items-center justify-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
           >
             {t("login.getKey").replace("{site}", keyUrl.replace(/^https:\/\//, ""))}
             <ExternalLink className="h-2.5 w-2.5" />
@@ -264,7 +264,7 @@ export function LoginPanel({ update, uiLocale }: Props) {
               <div className="mt-1.5 text-[11px] font-semibold leading-tight">
                 {f.title}
               </div>
-              <div className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
+              <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
                 {f.body}
               </div>
             </div>
@@ -272,7 +272,7 @@ export function LoginPanel({ update, uiLocale }: Props) {
         })}
       </div>
 
-      <p className="mt-2.5 text-center text-[10px] text-muted-foreground">
+      <p className="mt-2.5 text-center text-[11px] text-muted-foreground">
         {t("login.keychainNote")}
       </p>
 
@@ -283,7 +283,7 @@ export function LoginPanel({ update, uiLocale }: Props) {
         <button
           type="button"
           onClick={() => openExternal(updateStatus.url)}
-          className="mt-1.5 inline-flex w-full items-center justify-center gap-1 text-[10px] text-muted-foreground hover:text-foreground"
+          className="mt-1.5 inline-flex w-full items-center justify-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
         >
           {t("update.available").replace("{version}", updateStatus.latest)}
           <ExternalLink className="h-2.5 w-2.5" />

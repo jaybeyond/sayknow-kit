@@ -76,14 +76,14 @@ function SpeedGauge({
           <span className="text-lg font-semibold tabular-nums select-text">
             {value ? value.replace(" Mbps", "") : "–"}
           </span>
-          <span className="mt-0.5 text-[10px] text-muted-foreground">{value ? "Mbps" : unknown}</span>
+          <span className="mt-0.5 text-[11px] text-muted-foreground">{value ? "Mbps" : unknown}</span>
         </div>
-        <div aria-hidden="true" className="absolute inset-x-[14%] bottom-0 flex justify-between text-[10px] text-muted-foreground tabular-nums">
+        <div aria-hidden="true" className="absolute inset-x-[14%] bottom-0 flex justify-between text-[11px] text-muted-foreground tabular-nums">
           <span>0</span>
           <span>{scaleMbps}</span>
         </div>
       </div>
-      <span className="mt-1 flex items-center gap-1 text-xs font-medium">
+      <span className="mt-1 flex items-center gap-1 text-[12px] font-medium">
         {live && <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />}
         {label}
       </span>
@@ -175,13 +175,13 @@ export function SpeedTestPanel({ t }: { t: T }) {
     : []
 
   return (
-    <section aria-label={t("tools.speed.title")} className="space-y-2 rounded-lg border bg-muted/30 p-2.5">
-      <div className="flex items-center justify-between gap-2 text-xs font-medium">
-        <span className="flex items-center gap-1.5">
+    <section aria-label={t("tools.speed.title")} className="space-y-1.5">
+      <div className="flex items-baseline justify-between gap-2 px-3 text-[11px] font-medium text-muted-foreground">
+        <span className="flex items-center gap-1.5 self-center">
           <Gauge aria-hidden="true" className="size-3.5" />
           {t("tools.speed.title")}
         </span>
-        <span aria-atomic="true" aria-live="polite" role="status" className="text-muted-foreground">
+        <span aria-atomic="true" aria-live="polite" role="status" className="font-normal tabular-nums">
           {running
             ? t("tools.speed.running")
             : status === "done" && finishedAt != null
@@ -190,74 +190,76 @@ export function SpeedTestPanel({ t }: { t: T }) {
         </span>
       </div>
 
-      {!showGauges && (
-        <>
-          <p className="text-xs leading-relaxed text-muted-foreground">{t("tools.speed.intro")}</p>
-          <p className="text-xs leading-relaxed text-muted-foreground">{t("tools.speed.dataNote")}</p>
-        </>
-      )}
+      <div className="glass-group">
+        <div className="px-3 py-2.5">
+          {!showGauges && <p className="text-[13px] leading-snug">{t("tools.speed.intro")}</p>}
 
-      {!mac && <p className="rounded-md bg-background/60 px-2 py-1.5 text-xs">{t("tools.speed.error.unsupported")}</p>}
-
-      {showGauges && (
-        <div className={cn("rounded-md bg-background/60 px-2 pt-2 pb-1.5", !running && status === "error" && "opacity-60")}>
-          {!running && status === "error" && <p className="mb-1 text-xs text-muted-foreground">{t("tools.speed.previous")}</p>}
-          <div className="grid grid-cols-2 gap-2">
-            {(["download", "upload"] as const).map((direction) => (
-              <SpeedGauge
-                key={direction}
-                label={t(`tools.speed.${direction}`)}
-                bps={reading(direction)}
-                scaleMbps={scale(direction)}
-                live={running && phase === direction}
-                waiting={running && direction === "upload" && phase === "download"}
-                unknown={t("tools.speed.unknown")}
-              />
-            ))}
-          </div>
-          {running && (
-            <div className="mt-2 flex items-center gap-2" aria-hidden="true">
-              <div className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/10">
-                <div
-                  className="h-full origin-left rounded-full bg-primary transition-transform duration-[250ms] ease-linear motion-reduce:transition-none"
-                  style={{ transform: `scaleX(${Math.min(1, (progress?.elapsed_ms ?? 0) / (RUN_SECONDS * 1000))})` }}
-                />
+          {showGauges && (
+            <div className={cn(!running && status === "error" && "opacity-60")}>
+              {!running && status === "error" && <p className="mb-1 text-[12px] text-muted-foreground">{t("tools.speed.previous")}</p>}
+              <div className="grid grid-cols-2 gap-2">
+                {(["download", "upload"] as const).map((direction) => (
+                  <SpeedGauge
+                    key={direction}
+                    label={t(`tools.speed.${direction}`)}
+                    bps={reading(direction)}
+                    scaleMbps={scale(direction)}
+                    live={running && phase === direction}
+                    waiting={running && direction === "upload" && phase === "download"}
+                    unknown={t("tools.speed.unknown")}
+                  />
+                ))}
               </div>
-              <span className="text-[10px] text-muted-foreground tabular-nums">
-                {seconds}/{RUN_SECONDS}s
-              </span>
+              {running && (
+                <div className="mt-2 flex items-center gap-2" aria-hidden="true">
+                  <div className="h-1 flex-1 overflow-hidden rounded-full bg-foreground/10">
+                    <div
+                      className="h-full origin-left rounded-full bg-primary transition-transform duration-[250ms] ease-linear motion-reduce:transition-none"
+                      style={{ transform: `scaleX(${Math.min(1, (progress?.elapsed_ms ?? 0) / (RUN_SECONDS * 1000))})` }}
+                    />
+                  </div>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {seconds}/{RUN_SECONDS}s
+                  </span>
+                </div>
+              )}
             </div>
           )}
-          {!running &&
-            rows.map(([label, value]) => (
-              <div key={label} className="flex items-baseline justify-between gap-2 py-0.5 text-xs">
-                <span className="shrink-0 text-muted-foreground">{label}</span>
-                <span className="min-w-0 text-right font-medium tabular-nums select-text [overflow-wrap:anywhere]">
-                  {value ?? t("tools.speed.unknown")}
-                </span>
-              </div>
-            ))}
+
+          {!mac && <p className="mt-2 text-[12px] text-muted-foreground">{t("tools.speed.error.unsupported")}</p>}
+
+          {error && (
+            <p role="alert" className="mt-2 text-[12px] text-destructive">
+              {t(error)}
+            </p>
+          )}
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" className={`h-7 px-3 text-[12px] ${press}`} disabled={running || !mac} onClick={() => void start()}>
+              <Gauge aria-hidden="true" className="size-3.5" />
+              {result ? t("tools.speed.again") : t("tools.speed.start")}
+            </Button>
+            {running && (
+              <Button size="sm" variant="ghost" className={`h-7 px-3 text-[12px] ${press}`} onClick={() => void cancel()}>
+                <X aria-hidden="true" className="size-3.5" />
+                {t("tools.speed.cancel")}
+              </Button>
+            )}
+          </div>
         </div>
-      )}
 
-      {error && (
-        <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
-          {t(error)}
-        </p>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="secondary" className={`text-xs ${press}`} disabled={running || !mac} onClick={() => void start()}>
-          <Gauge aria-hidden="true" className="size-3.5" />
-          {result ? t("tools.speed.again") : t("tools.speed.start")}
-        </Button>
-        {running && (
-          <Button size="sm" variant="ghost" className={`text-xs ${press}`} onClick={() => void cancel()}>
-            <X aria-hidden="true" className="size-3.5" />
-            {t("tools.speed.cancel")}
-          </Button>
-        )}
+        {showGauges && !running &&
+          rows.map(([label, value]) => (
+            <div key={label} className={cn("flex items-baseline justify-between gap-3 px-3 py-2 text-[13px]", status === "error" && "opacity-60")}>
+              <span className="shrink-0 text-muted-foreground">{label}</span>
+              <span className="min-w-0 text-right tabular-nums select-text [overflow-wrap:anywhere]">
+                {value ?? t("tools.speed.unknown")}
+              </span>
+            </div>
+          ))}
       </div>
+
+      {!showGauges && <p className="px-3 text-[11px] leading-relaxed text-muted-foreground">{t("tools.speed.dataNote")}</p>}
     </section>
   )
 }

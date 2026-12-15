@@ -36,7 +36,7 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token"
 const CODE_ASSIST_ENDPOINT = "https://cloudcode-pa.googleapis.com"
 
 const PROJECT_REQUIRED_MESSAGE =
-  "This Google account requires a Cloud project id. Set it in SayKnow Kit's Gemini settings. " +
+  "This Google account requires a Cloud project id. Enter it in the project field under Gemini and sign in again. " +
   "See https://goo.gle/gemini-cli-auth-docs#workspace-gca"
 
 /**

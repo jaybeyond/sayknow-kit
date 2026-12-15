@@ -1,3 +1,5 @@
+import { isMacPlatform } from "./shortcuts"
+
 export const isTauri = (): boolean =>
   typeof window !== "undefined" &&
   // Tauri 2 sets this on the global Window
@@ -15,4 +17,11 @@ export async function openExternal(url: string): Promise<void> {
     }
   }
   window.open(url, "_blank", "noopener,noreferrer")
+}
+
+/** The native look in the macOS app is the window material with the system
+ *  menus' own fixed wash, so the opacity setting does not apply. Anywhere without that blur
+ *  under the window the tint stays, or the panel would be see-through. */
+export function isMaterialOnly(surfaceStyle: string): boolean {
+  return surfaceStyle === "native" && isTauri() && isMacPlatform()
 }

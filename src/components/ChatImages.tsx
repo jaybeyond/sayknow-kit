@@ -19,11 +19,11 @@ export function AttachmentStrip({
 }) {
   if (images.length === 0) return null
   return (
-    <div className="mb-1.5 flex flex-wrap gap-1.5">
+    <div className="mb-2 flex flex-wrap gap-1.5 px-1">
       {images.map((img) => (
         <div
           key={img.id}
-          className="group relative h-14 w-14 overflow-hidden rounded-lg border bg-muted shadow-sm animate-in fade-in zoom-in-95 duration-150"
+          className="group relative h-14 w-14 overflow-hidden rounded-[10px] border bg-muted animate-in fade-in zoom-in-95 duration-150 motion-reduce:animate-none"
         >
           <img
             src={imageSrc(img)}
@@ -36,7 +36,7 @@ export function AttachmentStrip({
             onClick={() => onRemove(img.id)}
             aria-label={removeLabel}
             title={removeLabel}
-            className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-background/90 text-foreground shadow ring-1 ring-border transition-[transform,opacity] duration-150 ease-out hover:scale-110 active:scale-95"
+            className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-popover text-foreground shadow ring-1 ring-border backdrop-blur-sm transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:transition-none [@media(hover:hover)]:hover:scale-110"
           >
             <X className="h-2.5 w-2.5" />
           </button>
@@ -72,7 +72,7 @@ export function MessageImages({
             type="button"
             onClick={() => onOpen(img)}
             className={cn(
-              "overflow-hidden rounded-xl bg-black/5 transition-transform duration-150 ease-out active:scale-[0.98]",
+              "overflow-hidden rounded-[14px] bg-muted transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] motion-reduce:transition-none",
               single ? "max-h-64" : "aspect-square",
             )}
             aria-label={altLabel}
@@ -89,7 +89,7 @@ export function MessageImages({
         ) : (
           <div
             key={img.id}
-            className="flex aspect-square items-center justify-center gap-1 rounded-xl bg-black/10 px-2 text-center text-[10px] text-muted-foreground"
+            className="flex aspect-square items-center justify-center gap-1 rounded-[14px] bg-muted px-2 text-center text-[11px] text-muted-foreground"
           >
             <ImageOff className="h-3 w-3 shrink-0" />
             <span>{evictedLabel}</span>
@@ -132,7 +132,7 @@ export function ImageLightbox({
       aria-modal="true"
       aria-label={image.name ?? closeLabel}
       onClick={onClose}
-      className="lightbox absolute inset-0 z-50 flex items-center justify-center bg-background/85 p-4 backdrop-blur-sm"
+      className="lightbox absolute inset-0 z-50 flex items-center justify-center bg-popover p-4 backdrop-blur-md"
     >
       <img
         src={imageSrc(image)}
@@ -145,7 +145,7 @@ export function ImageLightbox({
         onClick={onClose}
         aria-label={closeLabel}
         title={closeLabel}
-        className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-background/90 text-foreground shadow ring-1 ring-border transition-transform duration-150 ease-out active:scale-95"
+        className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-popover text-foreground shadow ring-1 ring-border backdrop-blur-sm transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:transition-none"
       >
         <X className="h-3.5 w-3.5" />
       </button>

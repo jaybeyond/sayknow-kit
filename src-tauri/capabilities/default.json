@@ -13,6 +13,7 @@
     "core:window:allow-close",
     "core:window:allow-set-focus",
     "core:window:allow-start-dragging",
+    "core:window:allow-set-theme",
     "core:webview:allow-set-webview-focus",
     "core:event:default",
     "positioner:default",
