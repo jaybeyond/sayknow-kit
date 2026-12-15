@@ -48,13 +48,14 @@ describe("provider presets", () => {
     })
     expect(PROVIDER_PRESETS.nvidia.defaultModel).toBeTruthy()
     expect(PROVIDER_PRESETS.zai.defaultModel).toBeTruthy()
-    // OpenRouter / OCP / Custom keep sharing the original key.
+    // OpenRouter / Custom keep sharing the original key.
     expect(PROVIDER_PRESETS.openrouter.keyAccount).toBeUndefined()
     expect(PROVIDER_PRESETS.custom.keyAccount).toBeUndefined()
   })
 
   it("only recognises endpoint ids as endpoint presets", () => {
     expect(endpointPreset("zai")?.label).toBe("Z.AI")
+    expect(endpointPreset("unknown")).toBeNull()
     expect(endpointPreset("oauth:anthropic")).toBeNull()
     expect(endpointPreset("toString")).toBeNull()
   })
@@ -66,7 +67,7 @@ describe("endpointKind", () => {
     expect(endpointKind(NVIDIA_BASE)).toBe("nvidia")
     expect(endpointKind(ZAI_BASE)).toBe("zai")
     expect(endpointKind(ZAI_CODING_BASE)).toBe("zai")
-    expect(endpointKind("http://127.0.0.1:3456/v1")).toBe("other")
+    expect(endpointKind("http://127.0.0.1:11434/v1")).toBe("other")
     expect(endpointKind("not a url")).toBe("other")
   })
 })

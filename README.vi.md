@@ -22,7 +22,7 @@
 
 SayKnow Kit hoạt động trên macOS và Windows: xuất hiện ở **thanh menu macOS** hoặc **khay hệ thống Windows**. Phím tắt mở popup chứa ba công cụ hằng ngày: **dịch**, **chat** và **lịch sử clipboard**.
 
-**Ba nhà cung cấp** trong cùng một cửa sổ (OpenRouter / OCP / endpoint tùy chỉnh). Chỉ riêng OpenRouter đã cho phép dùng hơn 360 model (GPT-4o, Claude, Gemini, Llama,...) bằng một khóa duy nhất.
+**Nhiều nhà cung cấp** trong cùng một cửa sổ: OpenRouter, NVIDIA, Z.AI, đăng nhập bằng Claude, Codex, Gemini, Grok hoặc Cursor, và mọi endpoint tương thích OpenAI. Chỉ riêng OpenRouter đã cho phép dùng hơn 360 model (GPT-4o, Claude, Gemini, Llama,...) bằng một khóa duy nhất.
 
 ## Tính năng
 
@@ -34,8 +34,7 @@ SayKnow Kit hoạt động trên macOS và Windows: xuất hiện ở **thanh me
 - 🧮 **Giới hạn từ ứng dụng Claude** — đọc giới hạn 5 giờ và hàng tuần mà ứng dụng Claude trên máy ghi lại, không cần cài đặt. Chỉ dùng tài khoản Claude Code đang đăng nhập; giờ reset được ước tính từ lịch sử và ghi là "khoảng"
 - 📋 **Tab lịch sử clipboard** — thu thập nền, ghi nhớ tự viết nằm chung danh sách, tìm kiếm cả nội dung lẫn ghi chú, ghim, gửi sang dịch và xoá hai mức. Chuỗi rỗng, dạng OTP và khối khoá PEM không bao giờ được lưu. Nội dung trình quản lý mật khẩu đánh dấu là không lưu (macOS) thậm chí không được đọc
 - 💬 **Tab Chat** — hỏi-đáp gọn trong cùng cửa sổ, thanh bên đa cuộc trò chuyện, theo từng tin nhắn: tạo lại / chỉnh sửa / sao chép / dừng
-- 🤖 **Đa nhà cung cấp** — OpenRouter / OCP / bất kỳ endpoint nào tương thích OpenAI
-- 📦 **Cài OCP một chạm** — ứng dụng tự chạy `git clone → npm install → setup.mjs`, hiển thị log trực tiếp
+- 🤖 **Đa nhà cung cấp** — OpenRouter / NVIDIA / Z.AI / đăng nhập OAuth / bất kỳ endpoint nào tương thích OpenAI
 - 📐 **Chế độ ngang gọn** — 720×240 hai cột, phù hợp để mở thường trực
 - 🪟 **Chuyển kích thước cửa sổ** — Gọn ↔ Bình thường ngay tại thanh tiêu đề
 - ⚡ **Tự động dịch** — sau 1.5 giây ngừng gõ

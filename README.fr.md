@@ -22,7 +22,7 @@
 
 SayKnow Kit fonctionne sur macOS et Windows : il apparaît dans la **barre de menu macOS** ou la **zone de notification Windows**. Un raccourci ouvre une petite fenêtre avec les trois outils du quotidien : **traduction**, **chat** et **historique du presse-papiers**.
 
-**Trois fournisseurs** dans la même fenêtre (OpenRouter / OCP / endpoint personnalisé). OpenRouter seul donne déjà accès à plus de 360 modèles (GPT-4o, Claude, Gemini, Llama, ...) avec une unique clé.
+**Plusieurs fournisseurs** dans la même fenêtre : OpenRouter, NVIDIA, Z.AI, connexion avec Claude, Codex, Gemini, Grok ou Cursor, et tout endpoint compatible OpenAI. OpenRouter seul donne déjà accès à plus de 360 modèles (GPT-4o, Claude, Gemini, Llama, ...) avec une unique clé.
 
 ## Fonctionnalités
 
@@ -34,8 +34,7 @@ SayKnow Kit fonctionne sur macOS et Windows : il apparaît dans la **barre de me
 - 🧮 **Limites de l'app Claude** — lit sans configuration les limites 5 h et hebdomadaires que l'app de bureau Claude enregistre. Seul le compte utilisé par Claude Code est pris en compte ; les heures de réinitialisation sont estimées d'après l'historique et affichées comme approximatives
 - 📋 **Onglet presse-papiers** — historique capturé en arrière-plan, cherchable sur le texte et les notes, avec des mémos écrits à la main dans la même liste, épinglage, envoi vers la traduction et effacement à deux niveaux. Vides, chaînes de type OTP et blocs de clé PEM ne sont jamais stockés. Ce qu'un gestionnaire de mots de passe marque comme à ne pas enregistrer (macOS) n'est même pas lu
 - 💬 **Onglet Chat** — questions-réponses légères dans la même fenêtre, barre latérale multi-conversation, actions par message : régénérer / éditer / copier / arrêter
-- 🤖 **Multi-fournisseur** — OpenRouter / OCP / tout endpoint compatible OpenAI
-- 📦 **Installation OCP en un clic** — l'app lance `git clone → npm install → setup.mjs` pour vous, logs en direct
+- 🤖 **Multi-fournisseur** — OpenRouter / NVIDIA / Z.AI / connexion OAuth / tout endpoint compatible OpenAI
 - 📐 **Mode compact horizontal** — 720×240 côte à côte, conçu pour rester ouvert en permanence
 - 🪟 **Bascule de taille** — compact ↔ normal depuis l'en-tête
 - ⚡ **Traduction automatique** — 1,5 s après l'arrêt de la frappe

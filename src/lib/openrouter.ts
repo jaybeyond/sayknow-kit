@@ -1,6 +1,6 @@
 // Default OpenAI-compatible provider. Any endpoint that speaks the
-// `/chat/completions` and `/models` shape works — OpenRouter, OCP
-// (https://github.com/dtzp555-max/ocp), Ollama, LM Studio, etc.
+// `/chat/completions` and `/models` shape works — OpenRouter, Ollama,
+// LM Studio, vLLM, etc.
 export const OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
 import type { ChatImage } from "./chat-image"
@@ -10,7 +10,6 @@ import { oauthChat, toOpenAIContent } from "./oauth/chat"
 import type { OAuthProvider } from "./oauth/types"
 
 export { httpFetch }
-export const OCP_BASE = "http://127.0.0.1:3456/v1"
 export const NVIDIA_BASE = "https://integrate.api.nvidia.com/v1"
 /** z.ai pay-as-you-go API. */
 export const ZAI_BASE = "https://api.z.ai/api/paas/v4"
@@ -50,7 +49,7 @@ export function isOAuthProvider(value: string): value is OAuthProviderRef {
  * OAuth providers are intentionally absent: they have no user-editable base
  * URL and no key field, so they are described by `OAUTH_PROVIDERS` instead.
  */
-export type EndpointProviderId = "openrouter" | "nvidia" | "zai" | "ocp" | "custom"
+export type EndpointProviderId = "openrouter" | "nvidia" | "zai" | "custom"
 
 export type ProviderPreset = {
   label: string
@@ -62,7 +61,7 @@ export type ProviderPreset = {
   /** The endpoint rejects requests without a key; no open mode. */
   requiresKey?: boolean
   /** Keychain account for this provider's own key. Absent: the shared legacy
-   *  key used by OpenRouter / OCP / Custom. A separate account means switching
+   *  key used by OpenRouter / Custom. A separate account means switching
    *  providers does not overwrite the other provider's key. */
   keyAccount?: string
   keyPlaceholder?: string
@@ -101,11 +100,6 @@ export const PROVIDER_PRESETS: Record<EndpointProviderId, ProviderPreset> = {
     keyAccount: "zai_api_key",
     keyPlaceholder: "API key",
     keyUrl: "https://z.ai/manage-apikey/apikey-list",
-  },
-  ocp: {
-    label: "OCP (Claude Pro/Max — fast)",
-    baseURL: OCP_BASE,
-    description: "Persistent local proxy — fastest for frequent calls (auto-translate)",
   },
   custom: {
     label: "Custom",
@@ -179,19 +173,6 @@ export function zaiReasoningParams(model: string): Record<string, unknown> {
   if (/^glm-(4\.[5-9]|5)/.test(id)) return { thinking: { type: "disabled" } }
   return {}
 }
-
-/** Hardcoded Claude model list used as a fallback when an OCP-style
- *  endpoint doesn't expose `/v1/models` (or returns empty). Same ids as the
- *  Anthropic OAuth seed, which Anthropic's `/v1/models` answered. */
-export const CLAUDE_CLI_MODELS: OpenRouterModel[] = [
-  { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
-  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
-  { id: "claude-opus-5", name: "Claude Opus 5" },
-  { id: "claude-sonnet-5", name: "Claude Sonnet 5" },
-  { id: "claude-opus-4-8", name: "Claude Opus 4.8" },
-  { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
-  { id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
-]
 
 function trimSlash(s: string): string {
   return s.endsWith("/") ? s.slice(0, -1) : s
@@ -359,8 +340,8 @@ async function completeOpenAI(
 
 /**
  * Cross-provider auth check. Hits `/models` with the supplied key — any
- * 2xx response means the endpoint accepts the key. OpenRouter, OCP, Ollama
- * (open), and LM Studio all expose this endpoint.
+ * 2xx response means the endpoint accepts the key. OpenRouter, Ollama (open),
+ * and LM Studio all expose this endpoint.
  */
 export async function verifyKey(
   apiKey: string,
@@ -395,7 +376,7 @@ export async function fetchModels(
   if (!res.ok) throw new Error(`models ${res.status}`)
   const data = (await res.json()) as { data?: OpenRouterModel[] }
   const kind = endpointKind(base)
-  // Normalize: OCP/Ollama may return entries without a friendly `name`.
+  // Normalize: local servers (Ollama, etc.) may return entries without a friendly `name`.
   return (data.data ?? [])
     .filter((m) => isChatModel(kind, m.id))
     .map((m) => ({

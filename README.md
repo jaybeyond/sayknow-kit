@@ -22,7 +22,7 @@
 
 SayKnow Kit lives in your **macOS menu bar or Windows system tray**. One shortcut opens a small popover holding the three tools you reach for all day: **translate** (fires on its own when you stop typing), **chat**, and **clipboard history**. No more switching tabs to a translator and pasting back and forth.
 
-Three providers, one window: **OpenRouter BYOK** (Bring Your Own Key, 360+ models), **OCP (Open Claude Proxy)** for using your local Claude CLI as an OpenAI-compatible API, or any **Custom** OpenAI-compatible endpoint you point it at.
+Switch providers in one window: **OpenRouter BYOK** (Bring Your Own Key, 360+ models), **NVIDIA**, **Z.AI**, **Claude / Codex / Gemini / Grok / Cursor** account sign-in, or any **Custom** OpenAI-compatible endpoint you point it at.
 
 ## Features
 
@@ -74,7 +74,7 @@ Three providers, one window: **OpenRouter BYOK** (Bring Your Own Key, 360+ model
 - 🌐 **OpenRouter BYOK** — searchable combobox over 360+ models, automatic fallback model retry
 - 🟩 **NVIDIA** — models hosted on build.nvidia.com (DeepSeek, Kimi, Nemotron …) with an `nvapi-` key
 - 🧠 **Z.AI (GLM)** — GLM models on the pay-as-you-go API or the GLM Coding Plan endpoint; each provider keeps its own key in the Keychain
-- 🤖 **OCP (Open Claude Proxy)** — expose the local Claude CLI as an OpenAI-compatible API. **One-tap install** (clones the repo, `npm install`, `node setup.mjs`) with live log streaming
+- 🔐 **Account sign-in (OAuth)** — sign in with your Claude, Codex, Gemini, Grok, or Cursor account in the browser
 - 🔧 **Custom endpoint** — any OpenAI-compatible base URL (self-hosted, vLLM, LM Studio…)
 
 ### Window / UX
@@ -221,14 +221,13 @@ pnpm tauri build    # production .app + .dmg
 | Icons | Lucide React |
 | Storage | localStorage + system credential storage (macOS Keychain / Windows Credential Manager) |
 | Tauri plugins | `positioner`, `global-shortcut`, `clipboard-manager`, `opener`, `http`, `log` |
-| External API | OpenRouter / OCP (local) / any OpenAI-compatible endpoint |
+| External API | OpenRouter / NVIDIA / Z.AI / OAuth (Claude, Codex, Gemini, Grok, Cursor) / any OpenAI-compatible endpoint |
 
 ## What's new
 
 ### Features
 - **Chat tab** — multi-conversation with regenerate / edit / copy / stop per message
-- **Multi-provider** — switch between OpenRouter, OCP, and Custom endpoints in one place
-- **One-tap OCP install** — SayKnow Kit runs `git clone → npm install → node setup.mjs` for you and streams the output live
+- **Multi-provider** — switch between OpenRouter, NVIDIA, Z.AI, account sign-in (OAuth), and Custom endpoints in one place
 - **Compact horizontal mode** — 720×240 side-by-side layout, designed for keep-on-screen use
 - **Window size toggle** — header button flips compact ↔ normal instantly
 
@@ -241,7 +240,6 @@ pnpm tauri build    # production .app + .dmg
 - API-key label now reflects the active provider
 - Filled in 43 missing keys across the 8 locales (~250 strings)
 - Routed localhost `fetch` through `tauri-plugin-http` to bypass WebKit CORS
-- Resolved OCP / Claude CLI via `/bin/sh -lc 'command -v ...'` so GUI launches find them
 
 ## Roadmap
 

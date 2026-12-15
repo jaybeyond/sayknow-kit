@@ -13,7 +13,7 @@ describe("oauthProviderRef", () => {
 describe("parseOAuthProvider", () => {
   it("returns null for the endpoint providers", () => {
     expect(parseOAuthProvider("openrouter")).toBeNull()
-    expect(parseOAuthProvider("ocp")).toBeNull()
+    expect(parseOAuthProvider("nvidia")).toBeNull()
     expect(parseOAuthProvider("custom")).toBeNull()
   })
 

@@ -1305,9 +1305,9 @@ function ApiKeyRow({
 
   const preset = endpointPreset(provider)
   const placeholder = preset?.keyPlaceholder ?? "API key"
-  // Custom / OCP share one generic key; the named providers say whose it is.
+  // Custom shares the generic key label; the named providers say whose it is.
   const label =
-    preset && provider !== "custom" && provider !== "ocp" ? `${preset.label} API Key` : "API Key"
+    preset && provider !== "custom" ? `${preset.label} API Key` : "API Key"
 
   return (
     <Row label={label}>

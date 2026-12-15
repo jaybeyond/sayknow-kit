@@ -18,7 +18,7 @@ export type ProbeStatus =
 
 /**
  * Pings `${baseURL}/models` and reports whether the endpoint is reachable
- * and whether it needs auth. Used to auto-detect OCP / custom endpoints.
+ * and whether it needs auth. Used to auto-detect custom endpoints.
  */
 export function useProviderProbe(
   baseURL: string,

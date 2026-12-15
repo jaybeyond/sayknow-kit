@@ -22,7 +22,7 @@
 
 SayKnow Kit는 **macOS 메뉴바 또는 Windows 시스템 트레이에 상주**하는 AI 키트입니다. 단축키 한 번이면 팝오버가 열리고 번역, 채팅, 클립보드 히스토리를 한곳에서 사용합니다.
 
-**OpenRouter BYOK (Bring Your Own Key)** + **OCP (Open Claude Proxy)** + **Custom 엔드포인트** — 세 프로바이더 중 골라 쓰며, OpenRouter만으로도 GPT-4o · Claude · Gemini · Llama 등 360+ 모델을 키 하나로 호출할 수 있습니다.
+**OpenRouter BYOK (Bring Your Own Key)** · **NVIDIA** · **Z.AI** · **Custom 엔드포인트**는 물론 **Claude · Codex · Gemini · Grok · Cursor 계정 로그인**까지 한 창에서 전환할 수 있으며, OpenRouter만으로도 GPT-4o · Claude · Gemini · Llama 등 360+ 모델을 키 하나로 호출할 수 있습니다.
 
 ## 주요 기능
 
@@ -74,7 +74,7 @@ SayKnow Kit는 **macOS 메뉴바 또는 Windows 시스템 트레이에 상주**�
 - 🌐 **OpenRouter BYOK** — 360+ 모델 검색 콤보박스, 폴백 모델 자동 재시도
 - 🟩 **NVIDIA** — build.nvidia.com 호스팅 모델(DeepSeek·Kimi·Nemotron 등), `nvapi-` 키
 - 🧠 **Z.AI (GLM)** — 종량제 API 또는 GLM Coding Plan 엔드포인트로 GLM 모델 사용. 제공자마다 키를 따로 키체인에 보관
-- 🤖 **OCP (Open Claude Proxy)** — 로컬 Claude CLI를 OpenAI 호환 API로 노출. **한 번 클릭으로 자동 설치** (git clone → npm install → setup.mjs), 실시간 로그 스트리밍
+- 🔐 **계정 로그인 (OAuth)** — Claude · Codex · Gemini · Grok · Cursor 계정으로 브라우저에서 로그인해 바로 사용
 - 🔧 **Custom 엔드포인트** — 임의의 OpenAI 호환 베이스 URL 등록 (자체 호스팅, vLLM, LM Studio 등)
 
 ### 창 / UX
@@ -226,14 +226,13 @@ pnpm tauri build    # 프로덕션 .app + .dmg
 | 아이콘 | Lucide React |
 | 저장 | localStorage + macOS Keychain (`keyring` crate) |
 | Tauri 플러그인 | `positioner`, `global-shortcut`, `clipboard-manager`, `opener`, `http`, `log` |
-| 외부 API | OpenRouter / OCP (로컬) / 임의 OpenAI 호환 엔드포인트 |
+| 외부 API | OpenRouter / NVIDIA / Z.AI / OAuth (Claude · Codex · Gemini · Grok · Cursor) / 임의 OpenAI 호환 엔드포인트 |
 
 ## 최근 업데이트
 
 ### 새 기능
 - **챗 탭** — 멀티 대화 + 재생성 / 편집 / 복사 / 정지
-- **멀티 프로바이더** — OpenRouter, OCP, Custom 엔드포인트 한 화면에서 전환
-- **OCP 원터치 설치** — 앱 안에서 `git clone → npm install → node setup.mjs` 자동 실행, 진행 로그 실시간 스트리밍
+- **멀티 프로바이더** — OpenRouter, NVIDIA, Z.AI, 계정 로그인(OAuth), Custom 엔드포인트를 한 화면에서 전환
 - **컴팩트 가로 모드** — 720×240 좌/우 분할 레이아웃, 상시 띄워두기 좋음
 - **창 크기 토글** — 헤더 버튼으로 컴팩트 ↔ 노멀 즉시 전환
 
@@ -246,7 +245,6 @@ pnpm tauri build    # 프로덕션 .app + .dmg
 - 프로바이더에 따라 API 키 라벨이 동적으로 바뀌도록
 - 8개 로케일의 누락된 43개 키 보충 (총 ~250개 문자열)
 - localhost로 향하는 `fetch`의 CORS 우회를 위해 `tauri-plugin-http` 적용
-- OCP / Claude CLI를 GUI 환경에서도 찾을 수 있도록 `/bin/sh -lc 'command -v ...'` 기반 PATH 해석
 
 ## 로드맵
 

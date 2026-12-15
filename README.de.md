@@ -22,7 +22,7 @@
 
 SayKnow Kit läuft auf macOS und Windows: Es erscheint in der **macOS-Menüleiste** oder im **Windows-Infobereich**. Ein Tastenkürzel öffnet ein kleines Fenster mit den drei Werkzeugen für den Alltag: **Übersetzen**, **Chat** und **Zwischenablage-Verlauf**.
 
-**Drei Anbieter** im selben Fenster (OpenRouter / OCP / Custom-Endpoint). Schon OpenRouter allein bringt Zugriff auf über 360 Modelle (GPT-4o, Claude, Gemini, Llama, ...) mit nur einem Schlüssel.
+**Mehrere Anbieter** im selben Fenster: OpenRouter, NVIDIA, Z.AI, Anmeldung mit Claude, Codex, Gemini, Grok oder Cursor sowie jeder OpenAI-kompatible Custom-Endpoint. Schon OpenRouter allein bringt Zugriff auf über 360 Modelle (GPT-4o, Claude, Gemini, Llama, ...) mit nur einem Schlüssel.
 
 ## Funktionen
 
@@ -34,8 +34,7 @@ SayKnow Kit läuft auf macOS und Windows: Es erscheint in der **macOS-Menüleist
 - 🧮 **Limits der Claude-App** — liest ohne Einrichtung die 5-Stunden- und Wochenlimits, die die Claude-Desktop-App aufzeichnet. Nur das Konto, mit dem Claude Code angemeldet ist, wird verwendet; Reset-Zeiten sind aus dem Verlauf geschätzt und als ungefähr gekennzeichnet
 - 📋 **Zwischenablage-Tab** — im Hintergrund erfasster Verlauf, durchsuchbar über Text und Notizen, mit selbst geschriebenen Memos im selben Verlauf, Anheften, Senden an die Übersetzung und zweistufigem Löschen. Leeres, OTP-artige Strings und PEM-Schlüsselblöcke werden nie gespeichert. Was ein Passwortmanager als nicht aufzuzeichnen markiert (macOS), wird nicht einmal gelesen
 - 💬 **Chat-Tab** — leichtes Q&A im selben Fenster, Multi-Konversation in der Seitenleiste, pro Nachricht: regenerieren / bearbeiten / kopieren / stoppen
-- 🤖 **Mehrere Anbieter** — OpenRouter / OCP / beliebiger OpenAI-kompatibler Endpoint
-- 📦 **OCP-Einrichtung per Klick** — die App führt `git clone → npm install → setup.mjs` selbst aus, mit Live-Log
+- 🤖 **Mehrere Anbieter** — OpenRouter / NVIDIA / Z.AI / OAuth-Anmeldung / beliebiger OpenAI-kompatibler Endpoint
 - 📐 **Kompakter Horizontalmodus** — 720×240 nebeneinander, fürs Dauerhaft-Offenhalten gedacht
 - 🪟 **Fenstergröße umschalten** — Kompakt ↔ Normal direkt im Header
 - ⚡ **Auto-Übersetzung** — 1,5 s nach Tippen-Stopp

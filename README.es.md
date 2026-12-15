@@ -22,7 +22,7 @@
 
 SayKnow Kit funciona en macOS y Windows: aparece en la **barra de menú de macOS** o en la **bandeja del sistema de Windows**. Un atajo abre una pequeña ventana con las tres herramientas que usas a diario: **traducción**, **chat** e **historial del portapapeles**. Adiós a saltar entre pestañas y pegar texto.
 
-**Tres proveedores** en la misma ventana (OpenRouter / OCP / endpoint personalizado). Solo con OpenRouter ya tienes acceso a más de 360 modelos (GPT-4o, Claude, Gemini, Llama, etc.) con una única clave.
+**Varios proveedores** en la misma ventana: OpenRouter, NVIDIA, Z.AI, inicio de sesión con Claude, Codex, Gemini, Grok o Cursor, y cualquier endpoint personalizado compatible con OpenAI. Solo con OpenRouter ya tienes acceso a más de 360 modelos (GPT-4o, Claude, Gemini, Llama, etc.) con una única clave.
 
 ## Funciones
 
@@ -34,8 +34,7 @@ SayKnow Kit funciona en macOS y Windows: aparece en la **barra de menú de macOS
 - 🧮 **Límites de la app de Claude** — lee sin configurar nada los límites de 5 h y semanales que registra la app de escritorio de Claude. Solo usa la cuenta con la que está Claude Code; las horas de reinicio se estiman a partir del historial y se marcan como aproximadas
 - 📋 **Pestaña de portapapeles** — historial capturado en segundo plano, buscable por texto y notas, con apuntes escritos a mano en la misma lista, fijado, envío a traducir y borrado en dos niveles. Vacíos, cadenas tipo OTP y bloques de clave PEM nunca se guardan. Lo que un gestor de contraseñas marca para no registrar (macOS) ni siquiera se lee
 - 💬 **Pestaña de chat** — preguntas y respuestas ligeras en la misma ventana, barra lateral multi-conversación, acciones por mensaje: regenerar / editar / copiar / detener
-- 🤖 **Multi-proveedor** — OpenRouter / OCP / cualquier endpoint compatible con OpenAI
-- 📦 **Instalación de OCP con un clic** — la app ejecuta `git clone → npm install → setup.mjs` por ti, con logs en vivo
+- 🤖 **Multi-proveedor** — OpenRouter / NVIDIA / Z.AI / inicio de sesión OAuth / cualquier endpoint compatible con OpenAI
 - 📐 **Modo compacto horizontal** — 720×240 lado a lado, pensado para tenerlo siempre abierto
 - 🪟 **Cambio de tamaño** — alterna compacto ↔ normal desde la cabecera
 - ⚡ **Traducción automática** — 1,5 s después de parar de escribir

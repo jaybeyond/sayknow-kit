@@ -6,7 +6,10 @@ const mocks = vi.hoisted(() => ({
   ensureAccessToken: vi.fn(),
   discoverOAuthModels: vi.fn(),
   listCursorModels: vi.fn(),
+  httpFetch: vi.fn(),
 }))
+
+vi.mock("@/lib/http", () => ({ httpFetch: (...args: unknown[]) => mocks.httpFetch(...args) }))
 
 vi.mock("@/lib/oauth/registry", () => ({
   ensureAccessToken: mocks.ensureAccessToken,
@@ -29,6 +32,7 @@ beforeEach(() => {
   mocks.ensureAccessToken.mockReset().mockResolvedValue(ready)
   mocks.discoverOAuthModels.mockReset().mockResolvedValue(live)
   mocks.listCursorModels.mockReset()
+  mocks.httpFetch.mockReset()
 })
 afterEach(() => cleanup())
 
@@ -97,5 +101,24 @@ describe("useModels with an OAuth provider", () => {
     mocks.discoverOAuthModels.mockReturnValue(new Promise(() => {}))
     hook.rerender({ p: "oauth:xai" })
     expect(hook.result.current.models).toBe(OAUTH_MODELS.xai)
+  })
+})
+
+describe("useModels with endpoint providers", () => {
+  it("probes custom open-mode endpoints without an API key and starts empty", async () => {
+    mocks.httpFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ data: [{ id: "llama3.2", name: "Llama 3.2" }] }), { status: 200 }),
+    )
+    const { result } = renderHook(() => useModels("", "http://127.0.0.1:11434/v1", "custom"))
+    expect(result.current.models).toEqual([])
+    await waitFor(() => expect(result.current.models).toEqual([{ id: "llama3.2", name: "Llama 3.2" }]))
+    expect(mocks.httpFetch).toHaveBeenCalledWith("http://127.0.0.1:11434/v1/models", { headers: {} })
+  })
+
+  it("skips probing key-required providers until an API key is present", async () => {
+    const { result } = renderHook(() => useModels("", "https://openrouter.ai/api/v1", "openrouter"))
+    await Promise.resolve()
+    expect(result.current.models).toEqual([])
+    expect(mocks.httpFetch).not.toHaveBeenCalled()
   })
 })

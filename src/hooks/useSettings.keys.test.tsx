@@ -91,6 +91,23 @@ describe("per-provider API keys", () => {
     expect(result.current.settings.provider).toBe("openrouter")
     expect(result.current.settings.apiKey).toBe("sk-or-shared")
   })
+
+  it("migrates retired provider ids stored by older builds to OpenRouter", async () => {
+    localStorage.setItem(
+      "sayknow:prefs",
+      JSON.stringify({
+        provider: "retired-provider",
+        baseURL: "http://localhost:1234/v1",
+        model: "retired-model",
+        fallbackModel: "retired-fallback",
+      }),
+    )
+    const { result } = await mount()
+    expect(result.current.settings.provider).toBe("openrouter")
+    expect(result.current.settings.baseURL).toBe("https://openrouter.ai/api/v1")
+    expect(result.current.settings.model).toBe("openai/gpt-4o-mini")
+    expect(result.current.settings.fallbackModel).toBe("")
+  })
 })
 
 describe("popover opacity", () => {

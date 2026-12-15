@@ -22,7 +22,7 @@
 
 SayKnow Kit 常驻 **macOS 菜单栏或 Windows 系统托盘**。一个快捷键打开弹窗，里面是翻译、聊天和剪贴板历史三件工具。
 
-**三种提供商**(OpenRouter / OCP / 自定义端点)可在同一界面切换;仅 OpenRouter 即可一把密钥调用 GPT-4o、Claude、Gemini、Llama 等 360+ 模型。
+**OpenRouter**、**NVIDIA**、**Z.AI**、**自定义端点**以及 **Claude、Codex、Gemini、Grok、Cursor 账户登录**可在同一界面切换；仅 OpenRouter 即可一把密钥调用 GPT-4o、Claude、Gemini、Llama 等 360+ 模型。
 
 ## 主要功能
 
@@ -34,8 +34,7 @@ SayKnow Kit 常驻 **macOS 菜单栏或 Windows 系统托盘**。一个快捷键
 - 🧮 **Claude 应用限额** — 无需设置即可读取 Claude 桌面应用记录的 5 小时与每周限额。仅使用与 Claude Code 相同账户的记录，重置时间由记录推算并标注“约”
 - 📋 **剪贴板历史标签页** — 后台采集复制内容。可直接书写便签并与剪贴项同列显示。正文与备注可一并搜索,支持置顶、发送到翻译、两级清理。空值、OTP 形式字符串与 PEM 密钥块不予保存。密码管理器标记为“不记录”的复制内容（macOS）连读取都不会
 - 💬 **聊天标签** — 同窗口轻量 Q&A,多对话侧栏,每条消息支持 重新生成 / 编辑 / 复制 / 停止
-- 🤖 **多提供商** — OpenRouter / OCP / 自定义 OpenAI 兼容端点
-- 📦 **OCP 一键安装** — 应用内自动执行 `git clone → npm install → setup.mjs`,实时日志
+- 🤖 **多提供商** — OpenRouter / NVIDIA / Z.AI / 账户登录（OAuth） / 自定义 OpenAI 兼容端点
 - 📐 **紧凑横向模式** — 720×240 左右分屏,适合常驻
 - 🪟 **窗口大小切换** — 标题栏一键切换紧凑 ↔ 标准
 - ⚡ **自动翻译** — 停止输入 1.5 秒后自动调用

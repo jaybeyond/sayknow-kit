@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react"
 import { storage } from "@/lib/storage"
 import {
-  CLAUDE_CLI_MODELS,
   endpointKind,
+  endpointPreset,
   fetchModels,
   ZAI_MODELS,
   parseOAuthProvider,
@@ -55,19 +55,15 @@ export function dropRetiredModelCache() {
   storage.remove(CACHE_KEY_PREFIX)
 }
 
-/** OCP runs on localhost:3456 by default. Loose match so 127.0.0.1 and
- *  slight URL variations all qualify for the Claude-model fallback. */
-function isOcpLike(baseURL: string): boolean {
-  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\b/.test(baseURL)
-}
-
 export function useModels(apiKey: string, baseURL: string, provider?: string) {
   // OAuth providers answer on their own API, not an OpenAI-compatible
   // `/models` endpoint, so they are probed per provider further down.
   const oauthProvider = provider ? parseOAuthProvider(provider) : null
-  const ocpLike = isOcpLike(baseURL)
+  const requiresKey = provider
+    ? !!endpointPreset(provider)?.requiresKey
+    : endpointKind(baseURL) !== "other"
   // Known lists shown until (or instead of) the endpoint's own answer.
-  const bundled = ocpLike ? CLAUDE_CLI_MODELS : endpointKind(baseURL) === "zai" ? ZAI_MODELS : null
+  const bundled = endpointKind(baseURL) === "zai" ? ZAI_MODELS : null
   const [fetched, setFetched] = useState<OpenRouterModel[]>(() => {
     const cached = storage.get<Cache>(cacheKey(baseURL))
     return cached?.data ?? []
@@ -80,15 +76,15 @@ export function useModels(apiKey: string, baseURL: string, provider?: string) {
     setLoadedFor(baseURL)
     setFetched(storage.get<Cache>(cacheKey(baseURL))?.data ?? [])
   }
-  // OCP-style endpoints and z.ai get a known list until the probe returns, so
-  // the dropdown is never empty. Derived, so no effect has to seed state.
+  // z.ai gets a known list until the probe returns, so the dropdown is never
+  // empty. Derived, so no effect has to seed state.
   const models = fetched.length > 0 ? fetched : (bundled ?? [])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!baseURL) return
-    if (!apiKey && !ocpLike) return
+    if (oauthProvider || !baseURL) return
+    if (!apiKey && requiresKey) return
     const key = cacheKey(baseURL)
     const cached = storage.get<Cache>(key)
     const fresh = cached && Date.now() - cached.fetchedAt < TTL_MS
@@ -106,8 +102,7 @@ export function useModels(apiKey: string, baseURL: string, provider?: string) {
     })
     fetchModels(apiKey, baseURL)
       .then((list) => {
-        // Empty list from OCP / Ollama is common before they're configured —
-        // keep the fallback list rather than showing an empty dropdown.
+        // Keep a bundled fallback list rather than replacing it with empty.
         if (list.length === 0 && bundled) return
         const sorted = [...list].sort((a, b) =>
           (a.name ?? a.id).localeCompare(b.name ?? b.id),
@@ -116,8 +111,8 @@ export function useModels(apiKey: string, baseURL: string, provider?: string) {
         storage.set(key, { fetchedAt: Date.now(), data: sorted })
       })
       .catch((e) => {
-        // The derived fallback already covers OCP and z.ai, so a failed probe
-        // there is not an error the user needs to see.
+        // The derived fallback already covers z.ai, so a failed probe there is
+        // not an error the user needs to see.
         if (bundled) return
         setError(e instanceof Error ? e.message : String(e))
       })
@@ -127,7 +122,7 @@ export function useModels(apiKey: string, baseURL: string, provider?: string) {
       cancelled = true
     }
     // `bundled` is a module constant or null, so it only changes with baseURL.
-  }, [apiKey, baseURL, ocpLike, bundled])
+  }, [oauthProvider, apiKey, baseURL, requiresKey, bundled])
 
   // Every OAuth provider that publishes a list answers per account: a plan
   // change or a new release adds models. The bundled list is the seed shown

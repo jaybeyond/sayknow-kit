@@ -170,16 +170,12 @@ export function useSettings() {
   const [prefs, setPrefs] = useState<Prefs>(() => {
     const saved = storage.get<Partial<Prefs>>(PREFS_KEY)
     const merged: Prefs = { ...DEFAULTS, ...(saved ?? {}) }
-    // Migrate retired providers (claude-cli was removed in favor of OCP).
-    if ((merged.provider as string) === "claude-cli") {
-      merged.provider = "openrouter"
-      merged.baseURL = OPENROUTER_BASE
-    }
-    // OCP binds to IPv4 127.0.0.1. On some macOS setups `localhost` is tried
-    // as IPv6 ::1 first, which makes the app think OCP is down even when the
-    // proxy is listening correctly.
-    if (merged.provider === "ocp" && merged.baseURL.includes("localhost:3456")) {
-      merged.baseURL = merged.baseURL.replace("localhost:3456", "127.0.0.1:3456")
+    // Any retired or unknown provider id falls back to the default endpoint.
+    if (!isOAuthProvider(merged.provider) && !endpointPreset(merged.provider)) {
+      merged.provider = DEFAULTS.provider
+      merged.baseURL = DEFAULTS.baseURL
+      merged.model = DEFAULTS.model
+      merged.fallbackModel = DEFAULTS.fallbackModel
     }
     // Every build stores the full prefs, so the flat popover's 95% default
     // was saved for everyone and would hide the glass. Only that old default
@@ -200,7 +196,7 @@ export function useSettings() {
     merged.rewritePresets = sanitizeRewriteSelection(merged.rewritePresets, merged.customRewritePresets)
     return merged
   })
-  // Shared key for OpenRouter / OCP / Custom, and one per provider with its
+  // Shared key for OpenRouter / Custom, and one per provider with its
   // own account (NVIDIA, z.ai), so switching back and forth keeps both.
   const [apiKey, setApiKey] = useState<string>("")
   const [providerKeys, setProviderKeys] = useState<Record<string, string>>({})
@@ -350,9 +346,9 @@ export function useSettings() {
       return
     }
     setApiKey("")
-    // Logging out of OCP/Custom only zeroing apiKey isn't enough — those
-    // providers don't require a key (isConnected falls back to baseURL), so
-    // the login screen would never come back up. Reset the provider too.
+    // Logging out of Custom only zeroing apiKey isn't enough — Custom doesn't
+    // require a key (isConnected falls back to baseURL), so the login screen
+    // would never come back up. Reset the provider too.
     setPrefs((prev) => ({
       ...prev,
       provider: "openrouter",
@@ -369,8 +365,8 @@ export function useSettings() {
 
   // OAuth providers hold no key and no base URL — a live (or refreshable)
   // token is the whole signal. OpenRouter, NVIDIA and z.ai always need a key.
-  // OCP / Custom can run in open mode where /models works unauthenticated, so
-  // for those a configured baseURL counts as connected.
+  // Custom can run in open mode where /models works unauthenticated, so
+  // for it a configured baseURL counts as connected.
   const isLoggedIn = isOAuthProvider(prefs.provider)
     ? oauthState?.provider === prefs.provider && oauthState.ready
     : endpointPreset(prefs.provider)?.requiresKey
