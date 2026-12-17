@@ -440,10 +440,11 @@ pub async fn pick_attachments(
 
     #[cfg(target_os = "windows")]
     let picked: Vec<String> = {
-        use std::os::windows::process::CommandExt;
         let _ = allow_directories;
         let mut cmd = tokio::process::Command::new("powershell");
+        // UTF-8 stdout so non-ASCII file names (e.g. Korean) survive the pipe.
         let script = r#"
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
 $dlg.Multiselect = $true
@@ -456,7 +457,7 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         let out = cmd.output().await.map_err(|e| e.to_string())?;
         String::from_utf8_lossy(&out.stdout)
             .lines()
-            .map(str::trim)
+            .map(|l| l.trim_start_matches('\u{feff}').trim())
             .filter(|l| !l.is_empty())
             .map(String::from)
             .collect()
