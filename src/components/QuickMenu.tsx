@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Download, Settings as SettingsIcon, Zap, ZapOff } from "lucide-react"
+import { Download, MessageSquare, Settings as SettingsIcon, Terminal, Zap, ZapOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import {
@@ -8,7 +8,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
-import type { Settings } from "@/hooks/useSettings"
+import { CHAT_MODES, type ChatMode, type Settings } from "@/hooks/useSettings"
 import { useUpdateStatus } from "@/hooks/useUpdateStatus"
 import { useT } from "@/i18n"
 import { isTauri, openExternal } from "@/lib/runtime"
@@ -16,9 +16,9 @@ import { invoke } from "@tauri-apps/api/core"
 import { cn } from "@/lib/utils"
 
 /**
- * The gear popover: translate mode, clipboard-on-hotkey, and the door to the
- * full settings window. Lives beside the tab strip so it reaches every tab,
- * not just the one that happened to own the header first.
+ * The gear popover: translate mode, chat mode, clipboard-on-hotkey, and the
+ * door to the full settings window. Lives beside the tab strip so it reaches
+ * every tab, not just the one that happened to own the header first.
  */
 export function QuickMenu({
   settings,
@@ -96,6 +96,41 @@ export function QuickMenu({
                     <Icon className="size-3.5 shrink-0" />
                     <span className="truncate">
                       {t(auto ? "settings.mode.auto" : "settings.mode.manual")}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="px-0.5 text-[11px] font-medium text-muted-foreground">
+              {t("settings.chatMode")}
+            </Label>
+            <div className="grid h-7 grid-cols-2 gap-0.5 rounded-full bg-foreground/[0.06] p-0.5 dark:bg-white/[0.06]">
+              {CHAT_MODES.map((mode: ChatMode) => {
+                const on = settings.chatMode === mode
+                const Icon = mode === "coding" ? Terminal : MessageSquare
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => update({ chatMode: mode })}
+                    className={cn(
+                      "relative inline-flex h-6 min-w-0 items-center justify-center gap-1 rounded-full px-2 text-[12px] font-medium whitespace-nowrap transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100",
+                      on
+                        ? "glass-raised text-foreground"
+                        : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="size-3.5 shrink-0" />
+                    <span className="truncate">
+                      {t(
+                        mode === "coding"
+                          ? "settings.chatMode.codingShort"
+                          : "settings.chatMode.standard",
+                      )}
                     </span>
                   </button>
                 )

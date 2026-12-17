@@ -8,6 +8,7 @@ import {
   Minimize2,
   Pin,
   PinOff,
+  Terminal,
   Wrench,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -76,6 +77,8 @@ type Props = {
   onLogout: () => void
   themeMode: ThemeMode
   setThemeMode: (m: ThemeMode) => void
+  /** False when the user skipped setup and has not connected an AI provider yet. */
+  providerConnected?: boolean
 }
 
 export function TabbedPanel(props: Props) {
@@ -289,7 +292,7 @@ export function TabbedPanel(props: Props) {
         />
         <TabButton
           active={tab === "chat"}
-          icon={MessageSquare}
+          icon={props.settings.chatMode === "coding" ? Terminal : MessageSquare}
           label={t("tab.chat")}
           hint={tabHint("app.tab.chat")}
           onClick={() => selectTab("chat")}
@@ -389,12 +392,17 @@ export function TabbedPanel(props: Props) {
           {tab === "translate" ? (
             <TranslatePanel
               {...props}
+              providerConnected={props.providerConnected ?? true}
               injectedInput={pendingTranslateInput ?? undefined}
               autofillRequest={autofillRequest}
               onAutofillHandled={() => setAutofillRequest(null)}
             />
           ) : tab === "chat" ? (
-            <ChatPanel settings={props.settings} update={props.update} />
+            <ChatPanel
+              settings={props.settings}
+              update={props.update}
+              providerConnected={props.providerConnected ?? true}
+            />
           ) : tab === "clipboard" ? (
             <ClipboardPanel
               settings={props.settings}

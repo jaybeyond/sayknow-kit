@@ -64,7 +64,7 @@ export function ClipboardPanel({
   composeRequest,
   onComposeHandled,
 }: Props) {
-  const { t } = useT(settings.uiLocale)
+  const { t, locale } = useT(settings.uiLocale)
   const {
     entries,
     loaded,
@@ -411,7 +411,7 @@ export function ClipboardPanel({
                     )}
                     {!memo && e.pinned && <Pin className="size-3 text-foreground/70" />}
                     {(memo || e.pinned) && <span>·</span>}
-                    <span>{timeAgo(e.ts)}</span>
+                    <span>{timeAgo(e.ts, locale)}</span>
                     <span>·</span>
                     <span>{characterCountLabel(e.text)}</span>
                     {copiedId === e.id && (

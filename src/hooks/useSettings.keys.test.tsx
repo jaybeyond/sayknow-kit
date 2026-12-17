@@ -168,7 +168,7 @@ describe("point colour", () => {
     cleanup()
     localStorage.setItem("sayknow:prefs", JSON.stringify({ glassTone: "neon", customAccent: "red" }))
     const reset = (await mount()).result.current.settings
-    expect([reset.glassTone, reset.customAccent]).toEqual(["ember", "#e2601a"])
+    expect([reset.glassTone, reset.customAccent]).toEqual(["ember", "#c64e0e"])
   })
 })
 

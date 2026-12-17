@@ -33,7 +33,7 @@ SayKnow Kit hoạt động trên macOS và Windows: xuất hiện ở **thanh me
 - 📊 **Mức dùng (trong tab công cụ)** — đọc trực tiếp nhật ký phiên mà Claude Code, Codex và SayKnow CLI đã ghi cục bộ. Hiển thị khối tính phí 5 giờ (thời gian còn lại, tốc độ tiêu thụ) cùng phần trăm 5 giờ và hàng tuần thật do CLI ghi lại, kèm giờ reset. Cửa sổ đã reset bị gạch ngang và không bao giờ được vẽ như mức hiện tại. Không cần mạng, không cần đăng nhập thêm
 - 🧮 **Giới hạn từ ứng dụng Claude** — đọc giới hạn 5 giờ và hàng tuần mà ứng dụng Claude trên máy ghi lại, không cần cài đặt. Chỉ dùng tài khoản Claude Code đang đăng nhập; giờ reset được ước tính từ lịch sử và ghi là "khoảng"
 - 📋 **Tab lịch sử clipboard** — thu thập nền, ghi nhớ tự viết nằm chung danh sách, tìm kiếm cả nội dung lẫn ghi chú, ghim, gửi sang dịch và xoá hai mức. Chuỗi rỗng, dạng OTP và khối khoá PEM không bao giờ được lưu. Nội dung trình quản lý mật khẩu đánh dấu là không lưu (macOS) thậm chí không được đọc
-- 💬 **Tab Chat** — hỏi-đáp gọn trong cùng cửa sổ, thanh bên đa cuộc trò chuyện, theo từng tin nhắn: tạo lại / chỉnh sửa / sao chép / dừng
+- 💬 **Tab Chat (Thường & Chế độ Lập trình)** — hỏi-đáp gọn trong cùng cửa sổ, thanh bên đa cuộc trò chuyện và thao tác theo từng tin nhắn; chuyển ngay từ Cài đặt hoặc menu thả xuống (`⚙️`) trên thanh tab sang chế độ tác nhân cục bộ Sayknow-CLI (`skc`) với chọn thư mục, diff nội tuyến, bash, `/skill:`, phê duyệt quyền và cài đặt `skc` 1 chạm. Đính kèm tệp và ảnh bằng kéo thả, dán hoặc nút kẹp giấy
 - 🤖 **Đa nhà cung cấp** — OpenRouter / NVIDIA / Z.AI / đăng nhập OAuth / bất kỳ endpoint nào tương thích OpenAI
 - 📐 **Chế độ ngang gọn** — 720×240 hai cột, phù hợp để mở thường trực
 - 🪟 **Chuyển kích thước cửa sổ** — Gọn ↔ Bình thường ngay tại thanh tiêu đề
@@ -72,14 +72,14 @@ SayKnow Kit hoạt động trên macOS và Windows: xuất hiện ở **thanh me
 
 1. Tải DMG macOS aarch64 từ [bản phát hành GitHub chính thức](https://github.com/jaybeyond/sayknow-kit/releases).
 2. Mở DMG, kéo SayKnow Kit.app vào `/Applications`.
-3. Ứng dụng v0.4.0 chỉ có chữ ký **ad hoc**, không có Developer ID hay notarization; cảnh báo Gatekeeper là điều bình thường.
+3. Ứng dụng v0.5.0 chỉ có chữ ký **ad hoc**, không có Developer ID hay notarization; cảnh báo Gatekeeper là điều bình thường.
 4. macOS 13 trở lên không còn chấp nhận cách chuột phải: mở một lần rồi vào **Cài đặt hệ thống → Quyền riêng tư và bảo mật → Vẫn mở**. Hoặc chạy `xattr -dr com.apple.quarantine "/Applications/SayKnow Kit.app"`. Nếu mở thẳng từ DMG, macOS chạy ứng dụng từ một bản sao chỉ đọc ngẫu nhiên, nơi quyền trợ năng không bao giờ được lưu. Nếu macOS vẫn đòi quyền trợ năng dù đã cấp, mục đã lưu không còn khớp chữ ký ad hoc mới: chạy `tccutil reset Accessibility com.sayknow.app` rồi khởi động lại ứng dụng.
 5. Kiểm tra `SHA256SUMS.txt` được phát hành cùng phiên bản trước khi mở.
 
 ### Windows — EXE hoặc MSI
 
 1. Chỉ tải bộ cài NSIS `.exe` hoặc bộ cài MSI `.msi` x64 từ GitHub Release chính thức.
-2. Windows SmartScreen có thể cảnh báo vì v0.4.0 chưa được ký; điều này bình thường. Không có Authenticode.
+2. Windows SmartScreen có thể cảnh báo vì v0.5.0 chưa được ký; điều này bình thường. Không có Authenticode.
 3. Kiểm tra `SHA256SUMS.txt`, sau đó chạy trình cài đặt.
 4. Gỡ cài đặt qua **Cài đặt → Ứng dụng → Ứng dụng đã cài đặt → SayKnow Kit → Gỡ cài đặt**.
 
@@ -132,7 +132,7 @@ OpenRouter API key là thông tin tính phí và chỉ được lưu trong kho b
 - macOS **Keychain** và Windows **Credential Manager**
 - Không lưu plaintext và không dẫn xuất từ mật khẩu đăng nhập
 - Chỉ tải từ GitHub Releases chính thức và kiểm tra `SHA256SUMS.txt`
-- Ứng dụng macOS v0.4.0 dùng chữ ký ad hoc, không có Developer ID hay notarization; trình cài Windows không có chữ ký Authenticode. Cảnh báo Gatekeeper và SmartScreen là điều bình thường.
+- Ứng dụng macOS v0.5.0 dùng chữ ký ad hoc, không có Developer ID hay notarization; trình cài Windows không có chữ ký Authenticode. Cảnh báo Gatekeeper và SmartScreen là điều bình thường.
 
 ## Giấy phép
 

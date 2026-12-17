@@ -4,6 +4,7 @@ import {
   type ChatMsg,
   type Conversation,
 } from "@/lib/chat-history"
+import { formatMessageWithFiles, type ChatFile } from "@/lib/chat-file"
 import type { ChatImage } from "@/lib/chat-image"
 import { chat as openrouterChat, type ChatMessage, type ProviderId } from "@/lib/openrouter"
 
@@ -96,7 +97,7 @@ export function useChat({ apiKey, baseURL, provider, model, fallbackModel }: Arg
         { role: "system", content: SYSTEM_PROMPT },
         ...currentMessages.map<ChatMessage>((m) => ({
           role: m.role,
-          content: m.content,
+          content: formatMessageWithFiles(m.content, m.files),
           // Evicted images have data "" and are filtered at the wire; the
           // model then sees only the text, which is the honest degradation.
           ...(m.images?.length ? { images: m.images } : {}),
@@ -149,14 +150,15 @@ export function useChat({ apiKey, baseURL, provider, model, fallbackModel }: Arg
   )
 
   const send = useCallback(
-    async (text: string, images: ChatImage[] = []) => {
+    async (text: string, images: ChatImage[] = [], files: ChatFile[] = []) => {
       const trimmed = text.trim()
-      if (!trimmed && images.length === 0) return
+      if (!trimmed && images.length === 0 && files.length === 0) return
       const conv = ensureCurrent()
       conversations.appendMessage(conv.id, {
         role: "user",
         content: trimmed,
         ...(images.length ? { images } : {}),
+        ...(files.length ? { files } : {}),
       })
       refresh()
       const next = conversations.get(conv.id)?.messages ?? []
@@ -185,9 +187,9 @@ export function useChat({ apiKey, baseURL, provider, model, fallbackModel }: Arg
   )
 
   const editAndResend = useCallback(
-    async (userId: string, newText: string, images: ChatImage[] = []) => {
+    async (userId: string, newText: string, images: ChatImage[] = [], files: ChatFile[] = []) => {
       const trimmed = newText.trim()
-      if ((!trimmed && images.length === 0) || !currentId) return
+      if ((!trimmed && images.length === 0 && files.length === 0) || !currentId) return
       const conv = conversations.get(currentId)
       if (!conv) return
       const idx = conv.messages.findIndex((m) => m.id === userId)
@@ -195,7 +197,7 @@ export function useChat({ apiKey, baseURL, provider, model, fallbackModel }: Arg
       if (conv.messages[idx].role !== "user") return
       conversations.setMessages(currentId, conv.messages.slice(0, idx))
       refresh()
-      await send(trimmed, images)
+      await send(trimmed, images, files)
     },
     [currentId, refresh, send],
   )

@@ -103,6 +103,52 @@ describe("about page links", () => {
     }
   })
 })
+describe("chat mode and skc installer copy", () => {
+  const REQUIRED_KEYS = [
+    "settings.chatMode",
+    "settings.chatMode.body",
+    "settings.chatMode.standard",
+    "settings.chatMode.coding",
+    "settings.chatMode.codingShort",
+    "settings.chatMode.switchToStandard",
+    "settings.skc.body",
+    "provider.preset.skc",
+    "provider.skc.notInstalled",
+    "provider.skc.recheck",
+    "skc.install.button",
+    "skc.install.update",
+    "skc.install.updateTo",
+    "skc.install.staleAfterUpdate",
+    "skc.install.installed",
+    "skc.install.hint",
+    "skc.install.stage.checking",
+    "skc.install.stage.bun",
+    "skc.install.stage.skc",
+    "skc.install.stage.verifying",
+    "chat.agent.missing.title",
+    "chat.agent.missing.body",
+    "chat.workspace.choose",
+    "chat.permission.title",
+    "chat.attach.button",
+    "chat.attach.dropHint",
+    "chat.attach.dropHintCoding",
+    "chat.file.tooMany",
+    "chat.file.unsupportedStandard",
+    "chat.file.readFailed",
+  ] as const
+
+  it("exists and is non-empty in all eight locales", () => {
+    for (const locale of UI_LOCALES) {
+      for (const key of REQUIRED_KEYS) {
+        expect(UI_STRINGS[locale][key]?.trim(), `${locale}:${key}`).toBeTruthy()
+      }
+      expect(UI_STRINGS[locale]["chat.file.tooMany"], locale).toContain("{n}")
+      expect(UI_STRINGS[locale]["skc.install.updateTo"], locale).toContain("{version}")
+      expect(UI_STRINGS[locale]["skc.install.staleAfterUpdate"], locale).toContain("{current}")
+      expect(UI_STRINGS[locale]["skc.install.staleAfterUpdate"], locale).toContain("{latest}")
+    }
+  })
+})
 describe("system monitor copy", () => {
   it("names every readout and alert, and carries the reading into each notification", () => {
     const kinds = ["cpu", "memory", "temperature", "storage", "battery"]

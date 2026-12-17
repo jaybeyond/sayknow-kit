@@ -47,7 +47,7 @@ function App() {
 }
 
 function MainRoot() {
-  const { settings, update, clearKey, isLoggedIn, loaded } = useSettings()
+  const { settings, update, clearKey, isLoggedIn, loaded, refreshOAuth } = useSettings()
   const { mode: themeMode, setMode: setThemeMode } = useTheme()
   const { t } = useT(settings.uiLocale)
   useDocumentLang(settings.uiLocale)
@@ -131,16 +131,21 @@ function MainRoot() {
       >
         {!loaded ? (
           <BootSplash label={t("clipboard.loading")} />
-        ) : isLoggedIn ? (
+        ) : isLoggedIn || settings.setupSkipped ? (
           <TabbedPanel
             settings={settings}
             update={update}
             onLogout={clearKey}
             themeMode={themeMode}
             setThemeMode={setThemeMode}
+            providerConnected={isLoggedIn}
           />
         ) : (
-          <LoginPanel update={update} uiLocale={settings.uiLocale} />
+          <LoginPanel
+            update={update}
+            uiLocale={settings.uiLocale}
+            onAuthChanged={refreshOAuth}
+          />
         )}
       </div>
     </div>

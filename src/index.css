@@ -37,7 +37,7 @@
   --popover-foreground: oklch(0.145 0 0);
   /* Brand accent, from the octopus icon: selection, progress, the primary
      action. Neutrals stay grey so the accent keeps meaning something. */
-  --primary: #e2601a;
+  --primary: #c64e0e;
   --primary-foreground: #ffffff;
   --secondary: rgb(255 255 255 / 0.45);
   --secondary-foreground: oklch(0.205 0 0);
@@ -72,9 +72,9 @@
   --card: rgb(255 255 255 / 0.06);
   --card-foreground: #f4f4f5;
   --popover-foreground: #f4f4f5;
-  /* Same orange as light mode, with white on it: the brighter #f06d23 left
-     white text too faint, and dark text on orange read as muddy. */
-  --primary: #e2601a;
+  /* Same orange as light mode, with white on it: meets WCAG AA (>=4.5:1)
+     for white text on primary buttons and accented text on light glass. */
+  --primary: #c64e0e;
   --primary-foreground: #ffffff;
   --secondary: rgb(255 255 255 / 0.07);
   --secondary-foreground: #f4f4f5;
@@ -280,15 +280,15 @@
    No attribute is the brand orange above. The native look below keeps the
    system accent, so these sit before it and lose to it. */
 html[data-tone="ocean"] {
-  --primary: #1f7ae0;
+  --primary: #1a6dd4;
   --glass-glow-cool: rgb(40 200 190 / 0.2);
 }
 html[data-tone="forest"] {
-  --primary: #2f9e5b;
+  --primary: #228249;
   --glass-glow-cool: rgb(230 170 40 / 0.18);
 }
 html[data-tone="rose"] {
-  --primary: #e0446a;
+  --primary: #d13058;
   --glass-glow-cool: rgb(250 150 60 / 0.2);
 }
 html[data-tone="graphite"] {
@@ -305,8 +305,8 @@ html[data-tone="graphite"].dark {
 html[data-tone="custom"] {
   --primary: var(--tone-custom);
   /* White text on dark picks, near-black on light ones (yellow, mint, sky).
-     L 0.6 is where both reach about 4:1. */
-  --primary-foreground: oklch(from var(--tone-custom) clamp(0.2, (0.6 - l) * 1000, 1) 0 0);
+     L 0.57 is the symmetric crossover (~4.5:1 on both sides). */
+  --primary-foreground: oklch(from var(--tone-custom) clamp(0.15, (0.57 - l) * 1000, 1) 0 0);
   --glass-glow-cool: oklch(from var(--tone-custom) 0.72 0.14 calc(h + 150) / 0.2);
 }
 /* ─── macOS native look ───
@@ -337,7 +337,7 @@ html.surface-native {
   --accent: rgb(0 0 0 / 0.06);
   --border: rgb(0 0 0 / 0.1);
   --input: rgb(0 0 0 / 0.1);
-  --primary: #007aff;
+  --primary: #006ee6;
   /* The system accent is always a saturated mid tone; a hidden tone's
      foreground (graphite dark, a light custom pick) must not leak onto it. */
   --primary-foreground: #ffffff;
@@ -353,7 +353,7 @@ html.surface-native.dark {
   --accent: rgb(255 255 255 / 0.1);
   --border: rgb(255 255 255 / 0.1);
   --input: rgb(255 255 255 / 0.14);
-  --primary: #0a84ff;
+  --primary: #0070e8;
   --primary-foreground: #ffffff;
 }
 /* WebKit's name for the accent colour chosen in System Settings. */
@@ -830,6 +830,10 @@ html.material-only.dark.settings-window {
   .t-shimmer::before {
     animation: none !important;
   }
+  /* Suppress press-scale feedback across every control when Reduce Motion is on. */
+  :where(button, a, [role="button"], input[type="color"]):active {
+    scale: none !important;
+  }
   /* Menus and dialogs keep a plain fade: it still tells you what appeared. */
   [data-slot="popover-content"],
   [data-slot="dropdown-menu-content"],
@@ -901,13 +905,15 @@ html.material-only.dark.settings-window {
 }
 /* Increase contrast: hairlines and quiet text step up a tone. */
 @media (prefers-contrast: more) {
-  :root {
+  :root,
+  html.surface-native {
     --border: rgb(0 0 0 / 0.22);
     --input: rgb(0 0 0 / 0.3);
     --muted-foreground: oklch(0.4 0 0);
     --glass-edge: rgb(0 0 0 / 0.3);
   }
-  .dark {
+  .dark,
+  html.surface-native.dark {
     --border: rgb(255 255 255 / 0.28);
     --input: rgb(255 255 255 / 0.32);
     --muted-foreground: #d0d0d6;

@@ -1,23 +1,31 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUp,
   CircleAlert,
   Check,
   Copy,
-  ImagePlus,
   Loader2,
   MessageSquare,
   MessagesSquare,
+  Paperclip,
   Pencil,
+  Plug,
   Plus,
   RotateCcw,
-  Settings as SettingsIcon,
   Square,
+  Terminal,
   Trash2,
   X,
 } from "lucide-react"
 import { invoke } from "@tauri-apps/api/core"
+import { isTauri } from "@/lib/runtime"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
+import {
+  ChatModeMenu,
+  CodingChatPanel,
+  ComposerModelMenu,
+  type ComposerModelOption,
+} from "@/components/CodingChatPanel"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -25,21 +33,22 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
 import { useChat } from "@/hooks/useChat"
+import { useChatAttachments } from "@/hooks/useChatAttachments"
+import { useModels } from "@/hooks/useModels"
 import type { Settings } from "@/hooks/useSettings"
+import type { OpenRouterModel } from "@/lib/openrouter"
 import { useT } from "@/i18n"
-import { isTauri } from "@/lib/runtime"
-import { timeAgo, type Conversation } from "@/lib/chat-history"
+import { conversationTitle, timeAgo, type Conversation } from "@/lib/chat-history"
+import type { ChatFile } from "@/lib/chat-file"
+import { filesFrom, type ChatImage } from "@/lib/chat-image"
 import {
-  encodeImage,
-  imageFilesFrom,
-  isImageFile,
-  MAX_IMAGES_PER_MESSAGE,
-  type ChatImage,
-} from "@/lib/chat-image"
-import { AttachmentStrip, ImageLightbox, MessageImages } from "@/components/ChatImages"
+  AttachmentStrip,
+  FileDropOverlay,
+  ImageLightbox,
+  MessageFiles,
+  MessageImages,
+} from "@/components/ChatImages"
 import { cn } from "@/lib/utils"
 import { useShortcuts } from "@/hooks/useShortcuts"
 import { IconSwap, Shimmer } from "./motion"
@@ -48,9 +57,42 @@ import { carry, takeCarried, useBeforeReload, useReloadHold } from "@/lib/idle-r
 type Props = {
   settings: Settings
   update: (patch: Partial<Settings>) => void
+  /** False when the user deferred AI provider setup on the welcome screen. */
+  providerConnected?: boolean
 }
 
-export function ChatPanel({ settings, update }: Props) {
+export function ChatPanel({ settings, update, providerConnected = true }: Props) {
+  if (settings.chatMode === "coding") {
+    return <CodingChatPanel settings={settings} update={update} />
+  }
+  return (
+    <StandardChatPanel
+      settings={settings}
+      update={update}
+      providerConnected={providerConnected}
+    />
+  )
+}
+
+function modelPriceMeta(m: OpenRouterModel): string | undefined {
+  const p = m.pricing?.prompt
+  const c = m.pricing?.completion
+  if (!p && !c) return undefined
+  const pn = parseFloat(p ?? "0") * 1_000_000
+  const cn = parseFloat(c ?? "0") * 1_000_000
+  if (pn === 0 && cn === 0) return "free"
+  return `$${pn.toFixed(2)} / $${cn.toFixed(2)}`
+}
+
+function StandardChatPanel({
+  settings,
+  update,
+  providerConnected,
+}: {
+  settings: Settings
+  update: (patch: Partial<Settings>) => void
+  providerConnected: boolean
+}) {
   const { t } = useT(settings.uiLocale)
   const {
     list,
@@ -75,10 +117,21 @@ export function ChatPanel({ settings, update }: Props) {
     model: settings.model,
     fallbackModel: settings.fallbackModel,
   })
+  const { models, loading: modelsLoading } = useModels(
+    providerConnected ? settings.apiKey : "",
+    providerConnected ? settings.baseURL : "",
+    providerConnected ? settings.provider : undefined,
+  )
+  const modelOptions = useMemo<ComposerModelOption[]>(
+    () =>
+      models.map((m) => ({
+        value: m.id,
+        name: m.name ?? m.id,
+        meta: modelPriceMeta(m),
+      })),
+    [models],
+  )
   const [draft, setDraft] = useState(() => takeCarried<string>("chat-draft") ?? "")
-  const [attachments, setAttachments] = useState<ChatImage[]>([])
-  const [encoding, setEncoding] = useState(false)
-  const [dragOver, setDragOver] = useState(false)
   const [preview, setPreview] = useState<ChatImage | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -86,12 +139,33 @@ export function ChatPanel({ settings, update }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  // Nested drag events fire enter/leave for every child; count them so the
-  // overlay does not flicker while the cursor crosses bubbles.
-  const dragDepth = useRef(0)
-  // An answer in flight or attached images must not be wiped by the idle
+  const focusTextarea = useCallback(() => {
+    textareaRef.current?.focus()
+  }, [])
+  const {
+    images: attachedImages,
+    files: attachedFiles,
+    encoding,
+    dragOver,
+    hasAttachments,
+    canAttachMore,
+    addBrowserFiles,
+    pickFiles,
+    removeImage,
+    removeFile,
+    clear: clearAttachments,
+    reset: resetAttachments,
+    dropProps,
+  } = useChatAttachments({
+    enabled: true,
+    allowPathOnly: false,
+    t,
+    setError,
+    onAfterAdd: focusTextarea,
+  })
+  // An answer in flight or attached items must not be wiped by the idle
   // reload; typed text is simply carried across it.
-  useReloadHold(sending || encoding || attachments.length > 0)
+  useReloadHold(sending || encoding || hasAttachments)
   useBeforeReload(() => {
     if (draft) carry("chat-draft", draft)
   })
@@ -111,11 +185,15 @@ export function ChatPanel({ settings, update }: Props) {
     setLastConversationId(current?.id)
     setEditingId(null)
     setDraft("")
-    setAttachments([])
+    clearAttachments()
     setError(null)
   }
 
-  const canSubmit = (draft.trim().length > 0 || attachments.length > 0) && !sending && !encoding
+  const canSubmit =
+    providerConnected &&
+    (draft.trim().length > 0 || hasAttachments) &&
+    !sending &&
+    !encoding
 
   useShortcuts({
     "chat.new": () => {
@@ -131,72 +209,39 @@ export function ChatPanel({ settings, update }: Props) {
   function submit() {
     const text = draft.trim()
     if (!canSubmit) return
-    const images = attachments
-    setAttachments([])
+    const images = attachedImages
+    const files = attachedFiles
+    clearAttachments()
     if (editingId) {
       const id = editingId
       setEditingId(null)
       setDraft("")
-      void editAndResend(id, text, images)
+      void editAndResend(id, text, images, files)
       return
     }
     setDraft("")
-    void send(text, images)
+    void send(text, images, files)
   }
 
-  /**
-   * Encode and add files. Encoding downscales on a canvas, which is
-   * synchronous per image, so the spinner on the attach button is the only
-   * feedback for a big batch — and the send button is held until it finishes,
-   * so a turn can never leave with half its pictures.
-   */
-  async function addFiles(files: File[]) {
-    const accepted = files.filter(isImageFile)
-    if (accepted.length === 0) {
-      if (files.length > 0) setError(t("chat.image.unsupported"))
-      return
-    }
-    const room = MAX_IMAGES_PER_MESSAGE - attachments.length
-    if (room <= 0) {
-      setError(t("chat.image.tooMany").replace("{n}", String(MAX_IMAGES_PER_MESSAGE)))
-      return
-    }
-    const batch = accepted.slice(0, room)
-    if (batch.length < accepted.length) {
-      setError(t("chat.image.tooMany").replace("{n}", String(MAX_IMAGES_PER_MESSAGE)))
-    }
-    setEncoding(true)
-    try {
-      const encoded: ChatImage[] = []
-      for (const file of batch) {
-        try {
-          encoded.push(await encodeImage(file, file.name || undefined))
-        } catch {
-          setError(t("chat.image.tooLarge"))
-        }
-      }
-      if (encoded.length) setAttachments((prev) => [...prev, ...encoded])
-    } finally {
-      setEncoding(false)
-      textareaRef.current?.focus()
-    }
-  }
-
-  function removeAttachment(id: string) {
-    setAttachments((prev) => prev.filter((img) => img.id !== id))
-  }
-
-  function startEdit(msg: { id: string; content: string; images?: ChatImage[] }) {
+  function startEdit(msg: {
+    id: string
+    content: string
+    images?: ChatImage[]
+    files?: ChatFile[]
+  }) {
     setEditingId(msg.id)
     setDraft(msg.content)
-    setAttachments(msg.images?.filter((img) => img.data) ?? [])
+    resetAttachments(
+      msg.images?.filter((img) => img.data) ?? [],
+      msg.files?.filter((f) => !f.evicted && typeof f.text === "string") ?? [],
+    )
     setTimeout(() => textareaRef.current?.focus(), 0)
   }
 
   function cancelEdit() {
     setEditingId(null)
     setDraft("")
-    setAttachments([])
+    clearAttachments()
   }
 
   async function copy(text: string, id: string) {
@@ -215,43 +260,8 @@ export function ChatPanel({ settings, update }: Props) {
   }
 
   return (
-    <div
-      className="relative flex h-full flex-col"
-      onDragEnter={(e) => {
-        if (!imageFilesFrom(e.dataTransfer).length && !e.dataTransfer.types.includes("Files")) return
-        e.preventDefault()
-        dragDepth.current += 1
-        setDragOver(true)
-      }}
-      onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return
-        e.preventDefault()
-        e.dataTransfer.dropEffect = "copy"
-      }}
-      onDragLeave={() => {
-        dragDepth.current = Math.max(0, dragDepth.current - 1)
-        if (dragDepth.current === 0) setDragOver(false)
-      }}
-      onDrop={(e) => {
-        e.preventDefault()
-        dragDepth.current = 0
-        setDragOver(false)
-        void addFiles(imageFilesFrom(e.dataTransfer))
-      }}
-    >
-      {/* Drop target. Pointer-events off so the drop lands on the panel. */}
-      <div
-        aria-hidden
-        className={cn(
-          "pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-popover backdrop-blur-md transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]",
-          dragOver ? "opacity-100" : "opacity-0",
-        )}
-      >
-        <div className="flex items-center gap-2 rounded-full bg-background px-3 py-1.5 text-[12px] font-medium shadow-sm ring-1 ring-border">
-          <ImagePlus className="h-3.5 w-3.5 text-primary" />
-          {t("chat.image.dropHint")}
-        </div>
-      </div>
+    <div className="relative flex h-full flex-col" {...dropProps}>
+      <FileDropOverlay active={dragOver} hint={t("chat.attach.dropHint")} />
       <ImageLightbox image={preview} closeLabel={t("chat.image.closePreview")} onClose={() => setPreview(null)} />
       {/* Top bar. No sheet and no rule under it: the scroller's top fade
           already parts it from the messages. */}
@@ -268,7 +278,7 @@ export function ChatPanel({ settings, update }: Props) {
           <Plus className="size-4" strokeWidth={1.75} />
         </ToolbarButton>
         <div className="mx-2 min-w-0 flex-1 truncate text-center text-[12px] text-muted-foreground">
-          {current?.title}
+          {current ? conversationTitle(current, t) : null}
         </div>
         <ToolbarButton
           label={t("chat.confirmDelete")}
@@ -277,7 +287,6 @@ export function ChatPanel({ settings, update }: Props) {
         >
           <Trash2 className="size-4" strokeWidth={1.75} />
         </ToolbarButton>
-        <QuickMenu settings={settings} update={update} />
       </div>
 
       {/* Messages. The edges fade instead of meeting a rule, so the toolbar
@@ -287,15 +296,55 @@ export function ChatPanel({ settings, update }: Props) {
         className="flex-1 overflow-y-auto px-3 py-3 [mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]"
       >
         {messages.length === 0 ? (
-          <div className="flex flex-col items-center px-4 pt-[12%] text-center">
-            <MessageSquare className="size-6 text-muted-foreground" strokeWidth={1.5} />
-            <div className="mt-3 text-[15px] font-semibold tracking-tight">
-              {t("chat.empty.title")}
+          !providerConnected ? (
+            <div className="flex flex-col items-center px-4 pt-[12%] text-center">
+              <div className="flex size-10 items-center justify-center rounded-2xl bg-foreground/[0.06] text-muted-foreground dark:bg-white/[0.08]">
+                <Plug className="size-4.5" strokeWidth={1.75} />
+              </div>
+              <div className="mt-3 text-[15px] font-semibold tracking-tight">
+                {t("setup.notConnected.title")}
+              </div>
+              <p className="mt-1.5 max-w-[300px] text-[12px] leading-relaxed break-keep text-muted-foreground">
+                {t("setup.notConnected.body")}
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 px-3 text-[12px] active:scale-[0.97] motion-reduce:active:scale-100"
+                  onClick={() => {
+                    if (!isTauri()) return
+                    void invoke("open_settings", { section: "connection" }).catch((e) =>
+                      console.error("open_settings failed:", e),
+                    )
+                  }}
+                >
+                  <Plug className="size-3.5" />
+                  {t("setup.notConnected.action")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="h-8 px-3 text-[12px] active:scale-[0.97] motion-reduce:active:scale-100"
+                  onClick={() => update({ chatMode: "coding" })}
+                >
+                  <Terminal className="size-3.5" />
+                  {t("setup.notConnected.switchCoding")}
+                </Button>
+              </div>
             </div>
-            <p className="mt-1.5 max-w-[300px] text-[12px] leading-relaxed text-muted-foreground">
-              {t("chat.empty.body")}
-            </p>
-          </div>
+          ) : (
+            <div className="flex flex-col items-center px-4 pt-[12%] text-center">
+              <MessageSquare className="size-6 text-muted-foreground" strokeWidth={1.5} />
+              <div className="mt-3 text-[15px] font-semibold tracking-tight">
+                {t("chat.empty.title")}
+              </div>
+              <p className="mt-1.5 max-w-[300px] text-[12px] leading-relaxed text-muted-foreground">
+                {t("chat.empty.body")}
+              </p>
+            </div>
+          )
         ) : (
           <div className="space-y-4">
             {messages.map((m, i) => {
@@ -329,13 +378,23 @@ export function ChatPanel({ settings, update }: Props) {
                     )}
                   >
                     {m.images && m.images.length > 0 && (
-                      <div className={cn(isUser ? "p-1" : "max-w-[80%] px-1", m.content && "pb-0")}>
+                      <div
+                        className={cn(
+                          isUser ? "p-1" : "max-w-[80%] px-1",
+                          (m.content || m.files?.length) && "pb-0",
+                        )}
+                      >
                         <MessageImages
                           images={m.images}
                           evictedLabel={t("chat.image.evicted")}
                           altLabel={t("chat.image.imageAlt")}
                           onOpen={setPreview}
                         />
+                      </div>
+                    )}
+                    {m.files && m.files.length > 0 && (
+                      <div className={cn(isUser ? "px-2 pt-2" : "px-1 pt-1", !m.content && "pb-2")}>
+                        <MessageFiles files={m.files} onPrimary={isUser} />
                       </div>
                     )}
                     {m.content && (
@@ -439,7 +498,7 @@ export function ChatPanel({ settings, update }: Props) {
             onClick={() => setError(null)}
             aria-label={t("common.close")}
             title={t("common.close")}
-            className="-my-0.5 flex size-5 shrink-0 items-center justify-center rounded-full transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] [@media(hover:hover)]:hover:bg-destructive/15"
+            className="-my-0.5 flex size-5 shrink-0 items-center justify-center rounded-full transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:bg-destructive/15"
           >
             <X className="size-3" />
           </button>
@@ -447,6 +506,28 @@ export function ChatPanel({ settings, update }: Props) {
       )}
 
       <div className="px-3 pb-3">
+        {!providerConnected && messages.length > 0 && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-[12px] border border-border/70 bg-foreground/[0.04] px-3 py-1.5 text-[11.5px] text-muted-foreground dark:bg-white/[0.05]">
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <Plug className="size-3.5 shrink-0 text-primary-text" />
+              <span className="truncate">{t("setup.notConnected.title")}</span>
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-6 shrink-0 rounded-full px-2.5 text-[11px] font-medium active:scale-[0.97] motion-reduce:active:scale-100"
+              onClick={() => {
+                if (!isTauri()) return
+                void invoke("open_settings", { section: "connection" }).catch((e) =>
+                  console.error("open_settings failed:", e),
+                )
+              }}
+            >
+              {t("setup.notConnected.action")}
+            </Button>
+          </div>
+        )}
         {editingId && (
           <div className="mb-2 flex items-center justify-between rounded-[12px] bg-amber-500/15 px-3 py-1.5 text-[12px] text-amber-700 dark:text-amber-400">
             <span className="inline-flex items-center gap-1.5">
@@ -463,21 +544,50 @@ export function ChatPanel({ settings, update }: Props) {
           </div>
         )}
         <AttachmentStrip
-          images={attachments}
-          onRemove={removeAttachment}
+          images={attachedImages}
+          files={attachedFiles}
+          onRemove={removeImage}
+          onRemoveFile={removeFile}
           removeLabel={t("chat.image.remove")}
         />
+        {/* Quiet single-row controls strip above the composer */}
+        <div
+          data-slot="chat-composer-controls"
+          className="mb-1.5 flex min-w-0 items-center gap-1 px-1"
+        >
+          <ChatModeMenu
+            mode={settings.chatMode}
+            disabled={sending}
+            t={t}
+            onSelect={(mode) => update({ chatMode: mode })}
+          />
+          {providerConnected && (
+            <ComposerModelMenu
+              currentValue={settings.model}
+              options={modelOptions}
+              loading={modelsLoading}
+              disabled={sending}
+              maxWidthClassName="max-w-[240px]"
+              t={t}
+              onSelect={(id) => update({ model: id })}
+            />
+          )}
+        </div>
         {/* One rounded field holding the attach button, the textarea, and
             send — reads as a single control instead of three loose parts. */}
-        <div className="glass-sheet flex items-end gap-1 rounded-[20px] p-1 transition-[border-color,outline-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] outline-3 outline-transparent focus-within:border-ring focus-within:outline-ring/50">
+        <div
+          className={cn(
+            "glass-sheet flex items-end gap-1 rounded-[20px] p-1 transition-[border-color,outline-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] outline-3 outline-transparent focus-within:border-ring focus-within:outline-ring/50",
+            dragOver && "border-primary/70 outline-primary/25",
+          )}
+        >
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/jpeg,image/png,image/webp,image/gif"
             multiple
             className="hidden"
             onChange={(e) => {
-              void addFiles(Array.from(e.target.files ?? []))
+              void addBrowserFiles(Array.from(e.target.files ?? []))
               e.target.value = ""
             }}
           />
@@ -485,16 +595,19 @@ export function ChatPanel({ settings, update }: Props) {
             type="button"
             size="icon"
             variant="ghost"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={encoding || attachments.length >= MAX_IMAGES_PER_MESSAGE}
+            onClick={() => {
+              if (isTauri()) void pickFiles()
+              else fileInputRef.current?.click()
+            }}
+            disabled={encoding || !canAttachMore}
             className="h-8 w-8 shrink-0 rounded-full text-muted-foreground duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:text-foreground"
-            aria-label={t("chat.image.attach")}
-            title={t("chat.image.attach")}
+            aria-label={t("chat.attach.button")}
+            title={t("chat.attach.button")}
           >
             {encoding ? (
               <Loader2 className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.75} />
             ) : (
-              <ImagePlus className="size-4" strokeWidth={1.75} />
+              <Paperclip className="size-4" strokeWidth={1.75} />
             )}
           </Button>
           <Textarea
@@ -502,10 +615,10 @@ export function ChatPanel({ settings, update }: Props) {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onPaste={(e) => {
-              const files = imageFilesFrom(e.clipboardData)
+              const files = filesFrom(e.clipboardData)
               if (files.length === 0) return
               e.preventDefault()
-              void addFiles(files)
+              void addBrowserFiles(files)
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape" && editingId) {
@@ -638,7 +751,7 @@ function ConversationsMenu({
   onNew: () => void
   onDelete: (id: string) => void
 }) {
-  const { t } = useT(uiLocale)
+  const { t, locale } = useT(uiLocale)
   const [open, setOpen] = useState(false)
 
   return (
@@ -684,7 +797,7 @@ function ConversationsMenu({
                     )}
                   >
                     <div className="line-clamp-1 text-[13px] font-medium">
-                      {c.title || t("chat.untitled")}
+                      {conversationTitle(c, t)}
                     </div>
                     {lastMsg && (
                       <div className="line-clamp-1 text-[12px] text-muted-foreground">
@@ -692,7 +805,7 @@ function ConversationsMenu({
                       </div>
                     )}
                     <div className="text-[11px] tabular-nums text-muted-foreground">
-                      {timeAgo(c.updatedAt)} · {c.messages.length}
+                      {timeAgo(c.updatedAt, locale)} · {c.messages.length}
                     </div>
                   </button>
                   <button
@@ -710,61 +823,6 @@ function ConversationsMenu({
               )
             })
           )}
-        </div>
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-function QuickMenu({
-  settings,
-  update,
-}: {
-  settings: Settings
-  update: (p: Partial<Settings>) => void
-}) {
-  const { t } = useT(settings.uiLocale)
-  const [open, setOpen] = useState(false)
-
-  async function openSettings() {
-    setOpen(false)
-    if (isTauri()) {
-      try {
-        await invoke("open_settings")
-      } catch (e) {
-        console.error("open_settings failed:", e)
-      }
-    }
-  }
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <ToolbarButton label={t("header.settings")}>
-          <SettingsIcon className="size-4" strokeWidth={1.75} />
-        </ToolbarButton>
-      </PopoverTrigger>
-      <PopoverContent align="end" sideOffset={6} className="w-[min(260px,calc(100vw-16px))] p-3">
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="qm-clipboard-chat" className="text-[13px] font-normal">
-              {t("settings.clipboard.title")}
-            </Label>
-            <Switch
-              id="qm-clipboard-chat"
-              checked={settings.clipboardOnHotkey}
-              onCheckedChange={(v) => update({ clipboardOnHotkey: v })}
-            />
-          </div>
-          <Button
-            variant="default"
-            size="sm"
-            className="w-full text-[13px] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100"
-            onClick={openSettings}
-          >
-            <SettingsIcon className="size-3.5" strokeWidth={1.75} />
-            {t("settings.openButton")}
-          </Button>
         </div>
       </PopoverContent>
     </Popover>
