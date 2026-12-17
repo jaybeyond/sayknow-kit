@@ -33,7 +33,7 @@ SayKnow Kit läuft auf macOS und Windows: Es erscheint in der **macOS-Menüleist
 - 📊 **Verbrauch (im Werkzeuge-Tab)** — Claude Code, Codex und SayKnow CLI, gelesen aus den Sitzungsprotokollen, die sie ohnehin lokal schreiben. Zeigt den 5-Stunden-Abrechnungsblock (Restzeit, Verbrauchsrate) sowie die von der CLI aufgezeichneten echten 5-Stunden- und Wochenwerte samt Reset-Zeit. Ein bereits zurückgesetztes Fenster wird durchgestrichen und nie als aktueller Stand gezeigt. Ohne Netzwerk und ohne zusätzliche Anmeldung
 - 🧮 **Limits der Claude-App** — liest ohne Einrichtung die 5-Stunden- und Wochenlimits, die die Claude-Desktop-App aufzeichnet. Nur das Konto, mit dem Claude Code angemeldet ist, wird verwendet; Reset-Zeiten sind aus dem Verlauf geschätzt und als ungefähr gekennzeichnet
 - 📋 **Zwischenablage-Tab** — im Hintergrund erfasster Verlauf, durchsuchbar über Text und Notizen, mit selbst geschriebenen Memos im selben Verlauf, Anheften, Senden an die Übersetzung und zweistufigem Löschen. Leeres, OTP-artige Strings und PEM-Schlüsselblöcke werden nie gespeichert. Was ein Passwortmanager als nicht aufzuzeichnen markiert (macOS), wird nicht einmal gelesen
-- 💬 **Chat-Tab** — leichtes Q&A im selben Fenster, Multi-Konversation in der Seitenleiste, pro Nachricht: regenerieren / bearbeiten / kopieren / stoppen
+- 💬 **Chat-Tab (Standard & Coding-Modus)** — leichtes Q&A im selben Fenster, Multi-Konversation und Aktionen pro Nachricht; wechsle direkt in den Einstellungen oder im Zahnrad-Dropdown (`⚙️`) der Tableiste in den lokalen Sayknow-CLI (`skc`)-Coding-Agent-Modus mit Ordnerauswahl, Inline-Diffs, Bash, `/skill:`, Freigaben und 1-Klick-Installation für `skc`. Dateien und Bilder per Drag & Drop, Einfügen oder Büroklammer-Button anhängen
 - 🤖 **Mehrere Anbieter** — OpenRouter / NVIDIA / Z.AI / OAuth-Anmeldung / beliebiger OpenAI-kompatibler Endpoint
 - 📐 **Kompakter Horizontalmodus** — 720×240 nebeneinander, fürs Dauerhaft-Offenhalten gedacht
 - 🪟 **Fenstergröße umschalten** — Kompakt ↔ Normal direkt im Header
@@ -72,14 +72,14 @@ SayKnow Kit läuft auf macOS und Windows: Es erscheint in der **macOS-Menüleist
 
 1. Lade das macOS-aarch64-DMG vom [offiziellen GitHub-Release](https://github.com/jaybeyond/sayknow-kit/releases) herunter.
 2. Öffne das DMG und ziehe SayKnow Kit.app nach `/Applications`.
-3. Die v0.4.0-App ist nur **ad hoc** signiert, ohne Developer ID oder Notarisierung; Gatekeeper-Warnungen sind zu erwarten.
+3. Die v0.5.0-App ist nur **ad hoc** signiert, ohne Developer ID oder Notarisierung; Gatekeeper-Warnungen sind zu erwarten.
 4. macOS 13+ akzeptiert den Rechtsklick-Trick nicht mehr: einmal starten, dann **Systemeinstellungen → Datenschutz & Sicherheit → Dennoch öffnen**. Alternativ `xattr -dr com.apple.quarantine "/Applications/SayKnow Kit.app"`. Aus dem DMG heraus gestartet, läuft die App aus einer zufälligen Nur-Lese-Kopie, in der die Bedienungshilfen-Berechtigung nie gespeichert wird. Fragt macOS trotz Erlaubnis weiter nach Bedienungshilfen, passt der gespeicherte Eintrag nicht mehr zur aktualisierten Ad-hoc-Signatur: `tccutil reset Accessibility com.sayknow.app` ausführen und die App neu starten.
 5. Prüfe vor dem Öffnen die veröffentlichte `SHA256SUMS.txt`.
 
 ### Windows — EXE oder MSI
 
 1. Lade den x64-NSIS-Installer (`.exe`) oder den x64-MSI-Installer (`.msi`) ausschließlich vom offiziellen GitHub-Release.
-2. Windows SmartScreen kann warnen, da v0.4.0 unsigniert ist; das ist erwartbar. Kein Authenticode.
+2. Windows SmartScreen kann warnen, da v0.5.0 unsigniert ist; das ist erwartbar. Kein Authenticode.
 3. Prüfe `SHA256SUMS.txt` und führe den Installationsassistenten aus.
 4. Deinstallation: **Einstellungen → Apps → Installierte Apps → SayKnow Kit → Deinstallieren**.
 
@@ -132,7 +132,7 @@ Der OpenRouter-Key ist abrechnungsrelevant und wird ausschließlich im sicheren 
 - macOS **Keychain** und Windows **Credential Manager**
 - Nie im Klartext und nicht aus dem Login-Passwort abgeleitet
 - Nur vom offiziellen GitHub-Release laden und `SHA256SUMS.txt` prüfen
-- Die macOS-App v0.4.0 ist ad hoc signiert, ohne Developer ID oder Notarisierung; die Windows-Installer haben keine Authenticode-Signatur. Gatekeeper- und SmartScreen-Warnungen sind zu erwarten.
+- Die macOS-App v0.5.0 ist ad hoc signiert, ohne Developer ID oder Notarisierung; die Windows-Installer haben keine Authenticode-Signatur. Gatekeeper- und SmartScreen-Warnungen sind zu erwarten.
 
 ## Lizenz
 

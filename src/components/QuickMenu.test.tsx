@@ -21,7 +21,12 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }))
 
 import { QuickMenu } from "./QuickMenu"
 
-const settings = { uiLocale: "en", autoTranslate: true, clipboardOnHotkey: false } as never
+const settings = {
+  uiLocale: "en",
+  autoTranslate: true,
+  clipboardOnHotkey: false,
+  chatMode: "standard",
+} as never
 
 afterEach(() => {
   cleanup()
@@ -56,5 +61,20 @@ describe("QuickMenu release badge", () => {
     expect(mocks.openExternal).toHaveBeenCalledWith("https://example.test/v0.2.28")
     // The download goes to the release page; nothing is installed behind the user.
     expect(mocks.invoke).not.toHaveBeenCalled()
+  })
+
+  it("switches chat mode between standard and coding directly from the dropdown", () => {
+    mocks.status = { state: "current", current: "0.4.0" }
+    const update = vi.fn()
+    render(<QuickMenu settings={settings} update={update} />)
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }))
+    const standardBtn = screen.getByRole("button", { name: "Standard" })
+    const codingBtn = screen.getByRole("button", { name: "Coding" })
+    expect(standardBtn.getAttribute("aria-pressed")).toBe("true")
+    expect(codingBtn.getAttribute("aria-pressed")).toBe("false")
+
+    fireEvent.click(codingBtn)
+    expect(update).toHaveBeenCalledWith({ chatMode: "coding" })
   })
 })

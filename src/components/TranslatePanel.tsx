@@ -15,6 +15,7 @@ import {
   GripVertical,
   CornerDownLeft,
   Loader2,
+  Plug,
   RotateCcw,
   Sparkles,
   Eraser,
@@ -37,6 +38,7 @@ import { useHistory } from "@/hooks/useHistory"
 import { useUsage } from "@/hooks/useUsage"
 import { FAVORITE_LANGS_MAX, type Settings } from "@/hooks/useSettings"
 import type { ThemeMode } from "@/hooks/useTheme"
+import { invoke } from "@tauri-apps/api/core"
 import { isTauri } from "@/lib/runtime"
 import { cn } from "@/lib/utils"
 import { dissolveClear } from "@/lib/dissolve-clear"
@@ -109,6 +111,8 @@ type Props = {
    */
   autofillRequest?: number | null
   onAutofillHandled?: () => void
+  /** False when the user deferred AI provider setup on the welcome screen. */
+  providerConnected?: boolean
 }
 
 export function TranslatePanel({
@@ -117,6 +121,7 @@ export function TranslatePanel({
   injectedInput,
   autofillRequest,
   onAutofillHandled,
+  providerConnected = true,
 }: Props) {
   const { t } = useT(settings.uiLocale)
   // What was on screen before an idle reload comes back as it was; the result
@@ -285,6 +290,10 @@ export function TranslatePanel({
       return
     }
 
+    if (!providerConnected) {
+      setError(t("setup.notConnected.body"))
+      return
+    }
     setTranslating(true)
     setError(null)
     runWithLlm(trimmed, ctrl)
@@ -462,6 +471,10 @@ export function TranslatePanel({
 
   async function refine(instruction: string, presetId?: string) {
     if (!output || !input.trim()) return
+    if (!providerConnected) {
+      setError(t("setup.notConnected.body"))
+      return
+    }
     abortRef.current?.abort()
     const ctrl = new AbortController()
     abortRef.current = ctrl
@@ -586,6 +599,10 @@ export function TranslatePanel({
   async function runRewrite() {
     const draft = input.trim()
     if (draft.length < 2 || rewriteSelected.length === 0) return
+    if (!providerConnected) {
+      setError(t("setup.notConnected.body"))
+      return
+    }
     abortRewrites()
     const jobs = rewriteOptions.filter((p) => rewriteSelected.includes(p.id))
     const stamp = Date.now()
@@ -635,6 +652,19 @@ export function TranslatePanel({
   const targetLang =
     LANGS.find((l) => l.code === settings.to)?.label ?? settings.to
   const isCompact = settings.windowMode === "compact"
+  const deeplCoversTranslate =
+    !rewriteMode &&
+    settings.translateEngine === "deepl" &&
+    settings.deeplKey.trim().length > 0 &&
+    deeplSupports(settings.from, settings.to)
+  const showSetupBanner = !providerConnected && !deeplCoversTranslate
+
+  function openConnectionSettings() {
+    if (!isTauri()) return
+    void invoke("open_settings", { section: "connection" }).catch((e) =>
+      console.error("open_settings failed:", e),
+    )
+  }
 
   const splitLimits = isCompact ? { min: 25, max: 75 } : { min: 20, max: 60 }
   const split = isCompact ? compactSplit : stackedSplit
@@ -858,6 +888,24 @@ export function TranslatePanel({
           </>
         )}
       </div>
+
+      {showSetupBanner && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-foreground/[0.03] px-3 py-1.5 dark:bg-white/[0.04]">
+          <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
+            <Plug className="size-3.5 shrink-0 text-primary-text" />
+            <span className="truncate">{t("setup.notConnected.title")}</span>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={openConnectionSettings}
+            className="h-6 shrink-0 rounded-full px-2.5 text-[11px] font-medium active:scale-[0.97] motion-reduce:active:scale-100"
+          >
+            {t("setup.notConnected.action")}
+          </Button>
+        </div>
+      )}
 
       {isCompact ? (
         <div ref={splitContainerRef} className="flex min-h-0 flex-1">

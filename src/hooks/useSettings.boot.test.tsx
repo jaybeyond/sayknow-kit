@@ -135,3 +135,31 @@ describe("after the first answer", () => {
     expect(result.current.loaded).toBe(true)
   })
 })
+
+describe("deferred setup (setupSkipped)", () => {
+  it("persists setupSkipped while keeping isLoggedIn false, and clears on key save or logout", async () => {
+    localStorage.setItem(
+      "sayknow:prefs",
+      JSON.stringify({ provider: "openrouter", baseURL: "https://openrouter.ai/api/v1", setupSkipped: true }),
+    )
+    const { result } = renderHook(() => useSettings())
+    await act(async () => {
+      io.shared!.resolve("")
+      io.named!.resolve("")
+    })
+
+    expect(result.current.loaded).toBe(true)
+    expect(result.current.isLoggedIn).toBe(false)
+    expect(result.current.settings.setupSkipped).toBe(true)
+
+    act(() => result.current.update({ apiKey: "sk-or-test" }))
+    expect(result.current.isLoggedIn).toBe(true)
+    expect(result.current.settings.setupSkipped).toBe(false)
+
+    act(() => result.current.update({ setupSkipped: true }))
+    expect(result.current.settings.setupSkipped).toBe(true)
+    await act(async () => result.current.clearKey())
+    expect(result.current.settings.setupSkipped).toBe(false)
+    expect(result.current.isLoggedIn).toBe(false)
+  })
+})

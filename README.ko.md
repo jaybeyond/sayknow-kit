@@ -35,10 +35,11 @@ SayKnow Kit는 **macOS 메뉴바 또는 Windows 시스템 트레이에 상주**�
 - 📚 **용어집 (Glossary)** — 회사명·고유명사 일관 번역
 - ✏️ **시스템 프롬프트 커스터마이징** — 번역/수정 프롬프트 직접 편집
 
-### 챗
-- 💬 **챗 탭** — 가벼운 Q&A를 같은 창에서. 멀티 대화 사이드바, 자동 제목 생성
-- ♻️ **재생성 / ✏️ 편집 / 📋 복사 / ⏹ 정지** — 메시지마다 적용 가능
-- 🧠 **모델 공유** — 번역 탭의 기본 모델 그대로 사용
+### 챗 (일반 · 코딩 모드)
+- 💬 **일반 모드** — 가벼운 Q&A를 같은 창에서. 멀티 대화 사이드바, 자동 제목 생성, 재생성·편집·복사·정지 및 번역 모델 공유
+- 🧑‍💻 **코딩 모드 (Sayknow-CLI / `skc`)** — 설정(일반) 또는 상단 탭 설정 드롭다운(`⚙️`)에서 바로 전환. 로컬 `skc --mode acp`에 연결해 작업 폴더 선택, 파일 읽기·수정(인라인 Diff), bash 실행, 웹·브라우저, `/skill:` 자동완성, 도구별 권한 승인 카드를 지원
+- ⚡ **`skc` 원클릭 설치** — 설정 → 일반(또는 코딩 모드 미설치 화면)에서 버튼 한 번으로 Bun 및 `sayknow-cli`를 자동 설치·업데이트하고 로컬 `~/.skc` 계정·모델·스킬·MCP를 그대로 공유
+- 📎 **파일·이미지 첨부** — 입력창에 파일이나 이미지를 끌어다 놓거나 붙여넣기·클립 버튼으로 골라 두 모드 모두에서 보낼 수 있음. 코딩 모드는 이미지, 작은 텍스트 파일은 내용, 큰 파일·폴더는 실제 경로로 전달
 
 ### 클립보드
 - 📋 **클립보드 히스토리** — 복사한 내용을 백그라운드로 수집, 본문과 주석을 함께 검색
@@ -97,11 +98,11 @@ SayKnow Kit는 **macOS 메뉴바 또는 Windows 시스템 트레이에 상주**�
 
 ## 설치
 
-### v0.4.0 공식 설치 프로그램 (권장)
+### v0.5.0 공식 설치 프로그램 (권장)
 
 [공식 GitHub Release](https://github.com/jaybeyond/sayknow-kit/releases)에서만 다운로드하고 `SHA256SUMS.txt`로 확인하세요.
 
-**macOS (Apple Silicon):** `SayKnow-Kit_0.4.0_aarch64.dmg`를 열어 앱을 `/Applications`로 드래그합니다. v0.4.0 앱은 **임시(ad-hoc) 서명만** 적용되며 Developer ID와 공증(notarization)이 없으므로 Gatekeeper 경고가 예상됩니다. macOS 13 이상에서는 우클릭 우회가 통하지 않습니다. 앱을 한 번 실행한 뒤 **시스템 설정 → 개인정보 보호와 보안 → 그래도 열기**를 누르세요. 또는 격리 속성을 직접 제거해도 됩니다:
+**macOS (Apple Silicon):** `SayKnow-Kit_0.5.0_aarch64.dmg`를 열어 앱을 `/Applications`로 드래그합니다. v0.5.0 앱은 **임시(ad-hoc) 서명만** 적용되며 Developer ID와 공증(notarization)이 없으므로 Gatekeeper 경고가 예상됩니다. macOS 13 이상에서는 우클릭 우회가 통하지 않습니다. 앱을 한 번 실행한 뒤 **시스템 설정 → 개인정보 보호와 보안 → 그래도 열기**를 누르세요. 또는 격리 속성을 직접 제거해도 됩니다:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/SayKnow Kit.app"
@@ -115,7 +116,7 @@ tccutil reset Accessibility com.sayknow.app
 
 반드시 먼저 `/Applications`로 옮기세요. DMG나 다운로드 폴더에서 바로 실행하면 macOS가 임의의 읽기 전용 위치에서 앱을 실행해, 내장 화면 밝기에 필요한 손쉬운 사용 권한이 저장되지 않습니다.
 
-**Windows (x64):** `SayKnow-Kit_0.4.0_x64-setup.exe`(NSIS) 또는 `SayKnow-Kit_0.4.0_x64_en-US.msi`를 실행합니다. 설치 프로그램은 **서명되지 않았으며** SmartScreen 경고가 예상됩니다. 공식 Release와 `SHA256SUMS.txt` 확인 후에만 “추가 정보 → 실행”을 선택하세요.
+**Windows (x64):** `SayKnow-Kit_0.5.0_x64-setup.exe`(NSIS) 또는 `SayKnow-Kit_0.5.0_x64_en-US.msi`를 실행합니다. 설치 프로그램은 **서명되지 않았으며** SmartScreen 경고가 예상됩니다. 공식 Release와 `SHA256SUMS.txt` 확인 후에만 “추가 정보 → 실행”을 선택하세요.
 
 ### 제거
 
@@ -191,7 +192,7 @@ OpenRouter API 키는 **청구되는 자격증명**이라 평문으로 저장하
 - macOS **Keychain** (`com.sayknow.app`)
 - Windows **Credential Manager**
 
-설치 프로그램은 공식 GitHub Release에서만 받고 `SHA256SUMS.txt`를 확인하세요. v0.4.0 macOS 앱은 Developer ID·공증 없이 임시(ad-hoc) 서명되며, Windows 설치 프로그램은 Authenticode 없이 서명되지 않았습니다. Gatekeeper와 SmartScreen 경고가 예상됩니다.
+설치 프로그램은 공식 GitHub Release에서만 받고 `SHA256SUMS.txt`를 확인하세요. v0.5.0 macOS 앱은 Developer ID·공증 없이 임시(ad-hoc) 서명되며, Windows 설치 프로그램은 Authenticode 없이 서명되지 않았습니다. Gatekeeper와 SmartScreen 경고가 예상됩니다.
 
 ## 개발 환경
 

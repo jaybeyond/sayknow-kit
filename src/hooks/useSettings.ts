@@ -96,8 +96,22 @@ export type Prefs = {
   rewritePresets: string[]
   /** Rewrites the user named and wrote, listed after the built-in ones. */
   customRewritePresets: CustomRewritePreset[]
+
+  /** Chat tab engine: standard LLM chat or local Sayknow-CLI (`skc`) coding agent. */
+  chatMode: ChatMode
+  /** Active workspace folder for the skc coding agent chat mode. Empty = default home. */
+  chatCwd: string
+  /** Recently used workspace folders (most recent first, at most CHAT_RECENT_CWDS_MAX). */
+  chatRecentCwds: string[]
+  /** When true, skc tool permission requests are auto-approved instead of prompting. */
+  chatAutoApprove: boolean
+  /** When true, the user deferred AI provider setup on the welcome screen. */
+  setupSkipped: boolean
 }
 export const FAVORITE_LANGS_MAX = 5
+export const CHAT_RECENT_CWDS_MAX = 6
+export const CHAT_MODES = ["standard", "coding"] as const
+export type ChatMode = (typeof CHAT_MODES)[number]
 export const SURFACE_STYLES = ["glass", "native"] as const
 export type SurfaceStyle = (typeof SURFACE_STYLES)[number]
 export const GLASS_TONES = ["ember", "ocean", "forest", "rose", "graphite", "custom"] as const
@@ -139,10 +153,15 @@ const DEFAULTS: Prefs = {
   surfaceGeneration: 2,
   surfaceStyle: "glass",
   glassTone: "ember",
-  customAccent: "#e2601a",
+  customAccent: "#c64e0e",
   favoriteLangs: ["en", "ko", "ja"],
   rewritePresets: DEFAULT_REWRITE_SELECTION,
   customRewritePresets: [],
+  chatMode: "standard",
+  chatCwd: "",
+  chatRecentCwds: [],
+  chatAutoApprove: false,
+  setupSkipped: false,
 }
 
 const PREFS_KEY = "prefs"
@@ -166,36 +185,57 @@ function keyAccountFor(provider: string): string | null {
   return endpointPreset(provider)?.keyAccount ?? null
 }
 
+function sanitizeRecentCwds(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== "string") continue
+    const trimmed = item.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+    if (out.length >= CHAT_RECENT_CWDS_MAX) break
+  }
+  return out
+}
+
+function sanitizePrefs(saved: Partial<Prefs> | null): Prefs {
+  const merged: Prefs = { ...DEFAULTS, ...(saved ?? {}) }
+  // Any retired or unknown provider id falls back to the default endpoint.
+  if (!isOAuthProvider(merged.provider) && !endpointPreset(merged.provider)) {
+    merged.provider = DEFAULTS.provider
+    merged.baseURL = DEFAULTS.baseURL
+    merged.model = DEFAULTS.model
+    merged.fallbackModel = DEFAULTS.fallbackModel
+  }
+  // Every build stores the full prefs, so the flat popover's 95% default
+  // was saved for everyone and would hide the glass. Only that old default
+  // moves; any other stored opacity is kept.
+  if ((saved?.surfaceGeneration ?? 1) < 2 && saved?.popoverOpacity === 95) {
+    merged.popoverOpacity = DEFAULTS.popoverOpacity
+  }
+  // A hand-edited or future value falls back to the default look.
+  if (!SURFACE_STYLES.includes(merged.surfaceStyle)) merged.surfaceStyle = DEFAULTS.surfaceStyle
+  if (!GLASS_TONES.includes(merged.glassTone)) merged.glassTone = DEFAULTS.glassTone
+  if (!/^#[0-9a-f]{6}$/i.test(merged.customAccent)) merged.customAccent = DEFAULTS.customAccent
+  if (!AUTO_DELAYS.includes(merged.autoTranslateDelay)) merged.autoTranslateDelay = DEFAULTS.autoTranslateDelay
+  if (!Array.isArray(merged.favoriteLangs)) merged.favoriteLangs = DEFAULTS.favoriteLangs
+  merged.favoriteLangs = [...new Set(merged.favoriteLangs)]
+    .filter((c) => c !== "auto" && LANGS.some((l) => l.code === c))
+    .slice(0, FAVORITE_LANGS_MAX)
+  merged.customRewritePresets = sanitizeCustomPresets(merged.customRewritePresets)
+  merged.rewritePresets = sanitizeRewriteSelection(merged.rewritePresets, merged.customRewritePresets)
+  if (!CHAT_MODES.includes(merged.chatMode)) merged.chatMode = DEFAULTS.chatMode
+  merged.chatCwd = typeof merged.chatCwd === "string" ? merged.chatCwd.trim() : ""
+  merged.chatRecentCwds = sanitizeRecentCwds(merged.chatRecentCwds)
+  merged.chatAutoApprove = merged.chatAutoApprove === true
+  merged.setupSkipped = merged.setupSkipped === true
+  return merged
+}
+
 export function useSettings() {
-  const [prefs, setPrefs] = useState<Prefs>(() => {
-    const saved = storage.get<Partial<Prefs>>(PREFS_KEY)
-    const merged: Prefs = { ...DEFAULTS, ...(saved ?? {}) }
-    // Any retired or unknown provider id falls back to the default endpoint.
-    if (!isOAuthProvider(merged.provider) && !endpointPreset(merged.provider)) {
-      merged.provider = DEFAULTS.provider
-      merged.baseURL = DEFAULTS.baseURL
-      merged.model = DEFAULTS.model
-      merged.fallbackModel = DEFAULTS.fallbackModel
-    }
-    // Every build stores the full prefs, so the flat popover's 95% default
-    // was saved for everyone and would hide the glass. Only that old default
-    // moves; any other stored opacity is kept.
-    if ((saved?.surfaceGeneration ?? 1) < 2 && saved?.popoverOpacity === 95) {
-      merged.popoverOpacity = DEFAULTS.popoverOpacity
-    }
-    // A hand-edited or future value falls back to the default look.
-    if (!SURFACE_STYLES.includes(merged.surfaceStyle)) merged.surfaceStyle = DEFAULTS.surfaceStyle
-    if (!GLASS_TONES.includes(merged.glassTone)) merged.glassTone = DEFAULTS.glassTone
-    if (!/^#[0-9a-f]{6}$/i.test(merged.customAccent)) merged.customAccent = DEFAULTS.customAccent
-    if (!AUTO_DELAYS.includes(merged.autoTranslateDelay)) merged.autoTranslateDelay = DEFAULTS.autoTranslateDelay
-    if (!Array.isArray(merged.favoriteLangs)) merged.favoriteLangs = DEFAULTS.favoriteLangs
-    merged.favoriteLangs = [...new Set(merged.favoriteLangs)]
-      .filter((c) => c !== "auto" && LANGS.some((l) => l.code === c))
-      .slice(0, FAVORITE_LANGS_MAX)
-    merged.customRewritePresets = sanitizeCustomPresets(merged.customRewritePresets)
-    merged.rewritePresets = sanitizeRewriteSelection(merged.rewritePresets, merged.customRewritePresets)
-    return merged
-  })
+  const [prefs, setPrefs] = useState<Prefs>(() => sanitizePrefs(storage.get<Partial<Prefs>>(PREFS_KEY)))
   // Shared key for OpenRouter / Custom, and one per provider with its
   // own account (NVIDIA, z.ai), so switching back and forth keeps both.
   const [apiKey, setApiKey] = useState<string>("")
@@ -294,7 +334,7 @@ export function useSettings() {
     function onStorage(e: StorageEvent) {
       if (e.key === "sayknow:" + PREFS_KEY) {
         const saved = storage.get<Partial<Prefs>>(PREFS_KEY)
-        if (saved) setPrefs({ ...DEFAULTS, ...saved })
+        if (saved) setPrefs(sanitizePrefs(saved))
       } else if (e.key === "sayknow:" + SECRETS_REV_KEY) {
         void secrets.get().then(setApiKey)
       } else if (e.key === "sayknow:" + DEEPL_REV_KEY) {
@@ -331,8 +371,17 @@ export function useSettings() {
     const { apiKey: _omit, deeplKey: _omitDeepl, ...rest } = patch
     void _omitDeepl
     void _omit
-    if (Object.keys(rest).length > 0) {
-      setPrefs((prev) => ({ ...prev, ...(rest as Partial<Prefs>) }))
+    // Saving a key or selecting a signed-in OAuth provider completes setup, so
+    // a future sign-out returns to LoginPanel.
+    const completesSetup =
+      (patch.apiKey !== undefined && patch.apiKey.trim().length > 0) ||
+      (patch.provider !== undefined && isOAuthProvider(patch.provider))
+    const nextPatch: Partial<Prefs> =
+      completesSetup && rest.setupSkipped === undefined
+        ? { ...(rest as Partial<Prefs>), setupSkipped: false }
+        : (rest as Partial<Prefs>)
+    if (Object.keys(nextPatch).length > 0) {
+      setPrefs((prev) => ({ ...prev, ...nextPatch }))
     }
   }, [])
 
@@ -341,7 +390,12 @@ export function useSettings() {
     const account = keyAccountFor(providerRef.current)
     if (account) {
       setProviderKeys((prev) => ({ ...prev, [account]: "" }))
-      setPrefs((prev) => ({ ...prev, provider: "openrouter", baseURL: OPENROUTER_BASE }))
+      setPrefs((prev) => ({
+        ...prev,
+        provider: "openrouter",
+        baseURL: OPENROUTER_BASE,
+        setupSkipped: false,
+      }))
       await namedSecret.clear(account)
       return
     }
@@ -353,6 +407,7 @@ export function useSettings() {
       ...prev,
       provider: "openrouter",
       baseURL: OPENROUTER_BASE,
+      setupSkipped: false,
     }))
     // Awaitable so callers can close the settings window AFTER Keychain delete
     // and the rev-signal write, otherwise other windows might miss the event.

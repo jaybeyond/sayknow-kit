@@ -33,7 +33,7 @@ SayKnow Kit は **macOS のメニューバーまたはWindowsのシステムト�
 - 📊 **エージェント使用量（ツールタブ内）** — Claude Code / Codex / SayKnow CLI がローカルに残すセッションログを直接読み取り。5 時間の課金ブロック(残り時間・消費レート)と、CLI が記録した 5 時間・週間の実際の使用率をリセット時刻付きで表示。リセット済みのウィンドウは取り消し線で明示し、現在値としては描画しない。通信も追加ログインも不要
 - 🧮 **Claude アプリの上限** — Claude デスクトップアプリが記録する 5 時間・週間の上限を設定なしで読み取り。Claude Code と同じアカウントの記録のみ使用し、リセット時刻は記録からの推定値として「約」付きで表示
 - 📋 **クリップボード履歴タブ** — コピー内容をバックグラウンド収集。直接書けるメモも同じ一覧に表示。本文と注釈を横断検索、ピン留め、翻訳タブへ送信、2 段階の削除。空文字・OTP 形式・PEM 鍵ブロックは保存対象外。パスワード管理アプリが「記録しない」と印を付けたコピー（macOS）は読み取りもしない
-- 💬 **チャットタブ** — 同じウィンドウで軽い Q&A、マルチ会話サイドバー、メッセージごとの 再生成 / 編集 / コピー / 停止
+- 💬 **チャットタブ（通常・コーディングモード）** — 同じウィンドウで軽い Q&A、マルチ会話サイドバー、再生成 / 編集 / コピー / 停止。設定または上部タブの設定ドロップダウン（`⚙️`）からローカル Sayknow-CLI (`skc`) コーディングエージェントモード（作業フォルダ選択・インライン Diff・bash・`/skill:`・権限承認）へ即切替でき、`skc` のワンクリック導入にも対応。入力欄へのドラッグ＆ドロップ・貼り付け・クリップボタンでファイルや画像を添付して送信可能
 - 🤖 **マルチプロバイダー** — OpenRouter / NVIDIA / Z.AI / アカウントログイン（OAuth） / Custom OpenAI 互換エンドポイント
 - 📐 **コンパクト横並びモード** — 720×240 の左右分割レイアウト、常時表示向け
 - 🪟 **ウィンドウサイズ切替** — ヘッダーからコンパクト ↔ ノーマル即時切替
@@ -68,11 +68,11 @@ SayKnow Kit は **macOS のメニューバーまたはWindowsのシステムト�
 
 ## インストール
 
-### v0.4.0 公式インストーラー（推奨）
+### v0.5.0 公式インストーラー（推奨）
 
 [公式GitHub Release](https://github.com/jaybeyond/sayknow-kit/releases) からのみダウンロードし、`SHA256SUMS.txt` で検証してください。
 
-**macOS（Apple Silicon）:** `SayKnow-Kit_0.4.0_aarch64.dmg` を開き、アプリを `/Applications` へドラッグします。v0.4.0アプリは**アドホック署名のみ**で、Developer IDもnotarizationもないため、Gatekeeperの警告は想定内です。macOS 13 以降では右クリックの回避策は使えません。一度起動してから **システム設定 → プライバシーとセキュリティ → このまま開く** を選びます。または隔離属性を自分で外します:
+**macOS（Apple Silicon）:** `SayKnow-Kit_0.5.0_aarch64.dmg` を開き、アプリを `/Applications` へドラッグします。v0.5.0アプリは**アドホック署名のみ**で、Developer IDもnotarizationもないため、Gatekeeperの警告は想定内です。macOS 13 以降では右クリックの回避策は使えません。一度起動してから **システム設定 → プライバシーとセキュリティ → このまま開く** を選びます。または隔離属性を自分で外します:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/SayKnow Kit.app"
@@ -86,7 +86,7 @@ tccutil reset Accessibility com.sayknow.app
 
 必ず先に `/Applications` へ移動してください。DMG やダウンロードフォルダから直接起動すると、macOS はランダムな読み取り専用の場所でアプリを実行し、内蔵ディスプレイの明るさに必要なアクセシビリティ権限が保存されません。
 
-**Windows（x64）:** `SayKnow-Kit_0.4.0_x64-setup.exe`（NSIS）または `SayKnow-Kit_0.4.0_x64_en-US.msi` を実行します。インストーラーは**未署名**で、SmartScreenの警告は想定内です。公式Releaseと`SHA256SUMS.txt`を確認した後に「詳細情報 → 実行」を選択してください。
+**Windows（x64）:** `SayKnow-Kit_0.5.0_x64-setup.exe`（NSIS）または `SayKnow-Kit_0.5.0_x64_en-US.msi` を実行します。インストーラーは**未署名**で、SmartScreenの警告は想定内です。公式Releaseと`SHA256SUMS.txt`を確認した後に「詳細情報 → 実行」を選択してください。
 
 ### アンインストール
 
@@ -139,7 +139,7 @@ OpenRouter API キーは課金が発生する認証情報のため、平文で�
 - macOS **Keychain** (`com.sayknow.app`)
 - Windows **Credential Manager**
 
-インストーラーは公式GitHub Releaseからのみ取得し、`SHA256SUMS.txt`を検証してください。v0.4.0のmacOSアプリはDeveloper ID・notarizationなしのアドホック署名で、WindowsインストーラーはAuthenticodeなしの未署名です。GatekeeperとSmartScreenの警告は想定内です。
+インストーラーは公式GitHub Releaseからのみ取得し、`SHA256SUMS.txt`を検証してください。v0.5.0のmacOSアプリはDeveloper ID・notarizationなしのアドホック署名で、WindowsインストーラーはAuthenticodeなしの未署名です。GatekeeperとSmartScreenの警告は想定内です。
 
 ## ライセンス
 

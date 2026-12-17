@@ -37,7 +37,7 @@ export function HistoryMenu({
   onOpenChange,
   shortcutHint,
 }: Props) {
-  const { t } = useT(uiLocale)
+  const { t, locale } = useT(uiLocale)
   const [q, setQ] = useState("")
 
   const filtered = useMemo(() => {
@@ -115,7 +115,7 @@ export function HistoryMenu({
                   </div>
                   <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     {e.pinned && <Pin className="h-2.5 w-2.5 text-foreground/70" />}
-                    <span>{timeAgo(e.ts)}</span>
+                    <span>{timeAgo(e.ts, locale)}</span>
                     <span>·</span>
                     <span className="truncate">{e.model}</span>
                   </div>

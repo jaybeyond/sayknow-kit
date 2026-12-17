@@ -22,6 +22,8 @@ mod global_shortcuts;
 mod oauth_callback;
 mod cursor;
 mod cursor_chat;
+mod skc;
+mod attachments;
 
 mod system_metrics;
 mod system_monitor;
@@ -64,6 +66,10 @@ struct AppState {
     /// unreliable for this window (see `popover_is_showing`), so the toggle
     /// reads the state we set ourselves.
     popover_open: AtomicBool,
+    /// True while a native OS dialog (such as the workspace folder picker) is
+    /// modal on screen, so focus moving to that dialog does not hide an
+    /// unpinned popover underneath.
+    dialog_open: AtomicBool,
     /// Click anchor and display bounds in global logical points.
     #[cfg(target_os = "macos")]
     popover_anchor: Mutex<Option<(Rect, Rect)>>,
@@ -638,6 +644,104 @@ fn open_external(app: AppHandle, url: String) -> Result<(), String> {
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+pub(crate) struct ModalDialogGuard(AppHandle);
+
+impl Drop for ModalDialogGuard {
+    fn drop(&mut self) {
+        self.0
+            .state::<AppState>()
+            .dialog_open
+            .store(false, Ordering::Relaxed);
+        restore_popover(&self.0);
+    }
+}
+
+/// Holds `dialog_open` while a native OS file/folder panel is modal so an
+/// unpinned popover does not auto-hide behind it, then restores the popover.
+pub(crate) fn begin_modal_dialog(app: &AppHandle) -> ModalDialogGuard {
+    app.state::<AppState>()
+        .dialog_open
+        .store(true, Ordering::Relaxed);
+    ModalDialogGuard(app.clone())
+}
+
+/// Native folder picker for choosing the coding agent's workspace directory.
+/// Holds `dialog_open` while modal so an unpinned popover does not auto-hide
+/// behind the OS panel, then restores the popover once a folder is chosen.
+#[tauri::command]
+async fn pick_folder(
+    app: AppHandle,
+    default_path: Option<String>,
+) -> Result<Option<String>, String> {
+    let _guard = begin_modal_dialog(&app);
+
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::{NSApplication, NSModalResponseOK, NSOpenPanel};
+            use objc2_foundation::{NSString, NSURL};
+
+            let picked = MainThreadMarker::new().and_then(|mtm| {
+                let ns_app = NSApplication::sharedApplication(mtm);
+                #[allow(deprecated)]
+                ns_app.activateIgnoringOtherApps(true);
+                let panel = NSOpenPanel::openPanel(mtm);
+                panel.setCanChooseFiles(false);
+                panel.setCanChooseDirectories(true);
+                panel.setAllowsMultipleSelection(false);
+                panel.setCanCreateDirectories(true);
+                if let Some(dir) = default_path
+                    .as_deref()
+                    .filter(|d| !d.trim().is_empty() && std::path::Path::new(d).is_dir())
+                {
+                    let url = NSURL::fileURLWithPath(&NSString::from_str(dir));
+                    panel.setDirectoryURL(Some(&url));
+                }
+                if panel.runModal() == NSModalResponseOK {
+                    panel.URL().and_then(|url| url.path()).map(|p| p.to_string())
+                } else {
+                    None
+                }
+            });
+            let _ = tx.send(picked);
+        })
+        .map_err(|e| e.to_string())?;
+        rx.await.map_err(|e| e.to_string())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = tokio::process::Command::new("powershell");
+        let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+$dlg.ShowNewFolderButton = $true
+if ($env:SAYKNOW_DEFAULT_DIR -and (Test-Path $env:SAYKNOW_DEFAULT_DIR)) {
+  $dlg.SelectedPath = $env:SAYKNOW_DEFAULT_DIR
+}
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  [Console]::Out.Write($dlg.SelectedPath)
+}
+"#;
+        cmd.args(["-NoProfile", "-STA", "-Command", script])
+            .creation_flags(0x0800_0000);
+        if let Some(dir) = default_path.filter(|d| !d.trim().is_empty()) {
+            cmd.env("SAYKNOW_DEFAULT_DIR", dir);
+        }
+        let out = cmd.output().await.map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok(if text.is_empty() { None } else { Some(text) })
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = default_path;
+        Ok(None)
+    }
 }
 
 /// Relaunch ourselves. macOS hands an Accessibility grant to a *new* process:
@@ -1394,6 +1498,7 @@ pub fn run() {
             logical_width: Mutex::new(480.0),
             shown_at: AtomicI64::new(0),
             popover_open: AtomicBool::new(false),
+            dialog_open: AtomicBool::new(false),
             #[cfg(target_os = "macos")]
             popover_anchor: Mutex::new(None),
         })
@@ -1401,12 +1506,33 @@ pub fn run() {
         .manage(system_monitor::MonitorState::default())
         .manage(oauth_callback::OAuthCallbackState::default())
         .manage(cursor_chat::CursorState::default())
+        .manage(skc::SkcState::default())
+        .manage(attachments::AttachmentState::default())
         .invoke_handler(tauri::generate_handler![
             oauth_callback::oauth_callback_start,
             oauth_callback::oauth_callback_stop,
             cursor_chat::cursor_chat_send,
             cursor_chat::cursor_chat_cancel,
             cursor_chat::cursor_list_models,
+            skc::skc_status,
+            skc::skc_install,
+            skc::skc_session_new,
+            skc::skc_session_resume,
+            skc::skc_session_load,
+            skc::skc_session_list,
+            skc::skc_session_close,
+            skc::skc_session_delete,
+            skc::skc_session_set_config,
+            skc::skc_session_set_mode,
+            skc::skc_prompt,
+            skc::skc_cancel,
+            skc::skc_respond_permission,
+            skc::skc_list_models,
+            skc::skc_prompt_oneshot,
+            skc::skc_cancel_oneshot,
+            attachments::pick_attachments,
+            attachments::read_attachment_paths,
+            pick_folder,
             get_api_key,
             set_api_key,
             delete_api_key,
@@ -1644,20 +1770,39 @@ pub fn run() {
                                 let _ = app.run_on_main_thread(move || {
                                     let Some(win) = handle.get_webview_window("main") else { return };
                                     let state = handle.state::<AppState>();
-                                    if should_hide_after_blur(
-                                        state.pinned.load(Ordering::Relaxed),
-                                        win.is_focused().unwrap_or(true),
-                                        shown_at,
-                                        state.shown_at.load(Ordering::Relaxed),
-                                    )
-                                        && win.hide().is_ok() {
-                                            state.popover_open.store(false, Ordering::Relaxed);
-                                            let _ = handle.emit("sayknow:hidden", ());
-                                        }
+                                    if !state.dialog_open.load(Ordering::Relaxed)
+                                        && should_hide_after_blur(
+                                            state.pinned.load(Ordering::Relaxed),
+                                            win.is_focused().unwrap_or(true),
+                                            shown_at,
+                                            state.shown_at.load(Ordering::Relaxed),
+                                        )
+                                        && win.hide().is_ok()
+                                    {
+                                        state.popover_open.store(false, Ordering::Relaxed);
+                                        let _ = handle.emit("sayknow:hidden", ());
+                                    }
                                 });
                             });
                         }
+                        tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                            app_handle_for_blur
+                                .state::<attachments::AttachmentState>()
+                                .allow_paths(paths);
+                        }
                         _ => {}
+                    }
+                });
+                let app_handle_for_drop = app.handle().clone();
+                win.on_webview_event(move |event| {
+                    if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop {
+                        paths,
+                        ..
+                    }) = event
+                    {
+                        app_handle_for_drop
+                            .state::<attachments::AttachmentState>()
+                            .allow_paths(paths);
                     }
                 });
             }
@@ -1666,12 +1811,13 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("failed to build tauri app")
-        .run(|_app, event| {
+        .run(|app, event| {
             // Leaving a panel gamma-dimmed or CGS-disabled after quit, with
             // no obvious way back, is a support ticket. Restore on the way
             // out. restore_disconnected_displays also runs at next launch
             // because a crash never reaches here.
             if let tauri::RunEvent::ExitRequested { .. } = event {
+                crate::skc::shutdown(app);
                 crate::mole::shutdown();
                 crate::speed_test::shutdown();
                 crate::display::restore_disconnected_displays();

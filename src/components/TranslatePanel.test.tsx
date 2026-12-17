@@ -54,10 +54,15 @@ const settings: Settings = {
   surfaceGeneration: 2,
   surfaceStyle: "glass",
   glassTone: "ember",
-  customAccent: "#e2601a",
+  customAccent: "#c64e0e",
   favoriteLangs: ["en", "ko", "ja"],
   rewritePresets: ["polish", "casual"],
   customRewritePresets: [],
+  chatMode: "standard",
+  chatCwd: "",
+  chatRecentCwds: [],
+  chatAutoApprove: false,
+  setupSkipped: false,
 }
 
 function Harness({

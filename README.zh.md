@@ -33,7 +33,7 @@ SayKnow Kit 常驻 **macOS 菜单栏或 Windows 系统托盘**。一个快捷键
 - 📊 **用量（位于工具标签页）** — 直接读取 Claude Code、Codex、SayKnow CLI 的本地会话日志。显示 5 小时计费区块(剩余时间与消耗速率),以及 CLI 记录的 5 小时 / 每周真实使用率和重置时间。已重置的窗口加删除线标记,不当作当前值展示。无需联网,也不需要额外登录
 - 🧮 **Claude 应用限额** — 无需设置即可读取 Claude 桌面应用记录的 5 小时与每周限额。仅使用与 Claude Code 相同账户的记录，重置时间由记录推算并标注“约”
 - 📋 **剪贴板历史标签页** — 后台采集复制内容。可直接书写便签并与剪贴项同列显示。正文与备注可一并搜索,支持置顶、发送到翻译、两级清理。空值、OTP 形式字符串与 PEM 密钥块不予保存。密码管理器标记为“不记录”的复制内容（macOS）连读取都不会
-- 💬 **聊天标签** — 同窗口轻量 Q&A,多对话侧栏,每条消息支持 重新生成 / 编辑 / 复制 / 停止
+- 💬 **聊天标签（普通 · 编程模式）** — 同窗口轻量 Q&A，多对话侧栏，支持重新生成 / 编辑 / 复制 / 停止；可在设置或顶部标签栏设置下拉菜单（`⚙️`）中一键切换至本地 Sayknow-CLI (`skc`) 编程代理模式（工作区选择、内联 Diff、bash、`/skill:` 与权限审批），并支持一键安装 `skc`。可将文件或图片拖放、粘贴到输入框或用回形针按钮选择后发送
 - 🤖 **多提供商** — OpenRouter / NVIDIA / Z.AI / 账户登录（OAuth） / 自定义 OpenAI 兼容端点
 - 📐 **紧凑横向模式** — 720×240 左右分屏,适合常驻
 - 🪟 **窗口大小切换** — 标题栏一键切换紧凑 ↔ 标准
@@ -68,11 +68,11 @@ SayKnow Kit 常驻 **macOS 菜单栏或 Windows 系统托盘**。一个快捷键
 
 ## 安装
 
-### v0.4.0 官方安装程序（推荐）
+### v0.5.0 官方安装程序（推荐）
 
 仅从[官方 GitHub Release](https://github.com/jaybeyond/sayknow-kit/releases)下载，并使用 `SHA256SUMS.txt` 校验。
 
-**macOS（Apple Silicon）：** 下载 `SayKnow-Kit_0.4.0_aarch64.dmg`，打开后将应用拖入 `/Applications`。v0.4.0 应用仅使用**临时签名（ad-hoc）**，没有 Developer ID 或 notarization，因此出现 Gatekeeper 警告是正常的。macOS 13 及以上版本不再接受右键绕过：先运行一次,然后前往**系统设置 → 隐私与安全性 → 仍要打开**。也可以自行清除隔离属性:
+**macOS（Apple Silicon）：** 下载 `SayKnow-Kit_0.5.0_aarch64.dmg`，打开后将应用拖入 `/Applications`。v0.5.0 应用仅使用**临时签名（ad-hoc）**，没有 Developer ID 或 notarization，因此出现 Gatekeeper 警告是正常的。macOS 13 及以上版本不再接受右键绕过：先运行一次,然后前往**系统设置 → 隐私与安全性 → 仍要打开**。也可以自行清除隔离属性:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/SayKnow Kit.app"
@@ -86,7 +86,7 @@ tccutil reset Accessibility com.sayknow.app
 
 请务必先移动到 `/Applications`。若直接从 DMG 或下载文件夹启动,macOS 会在随机的只读位置运行应用,内置屏幕亮度所需的辅助功能权限将无法保存。
 
-**Windows（x64）：** 下载 `SayKnow-Kit_0.4.0_x64-setup.exe`（NSIS）或 `SayKnow-Kit_0.4.0_x64_en-US.msi` 并运行。安装程序**未签名**，出现 SmartScreen 警告是正常的。确认官方 Release 与 `SHA256SUMS.txt` 后，再选择“更多信息 → 仍要运行”。
+**Windows（x64）：** 下载 `SayKnow-Kit_0.5.0_x64-setup.exe`（NSIS）或 `SayKnow-Kit_0.5.0_x64_en-US.msi` 并运行。安装程序**未签名**，出现 SmartScreen 警告是正常的。确认官方 Release 与 `SHA256SUMS.txt` 后，再选择“更多信息 → 仍要运行”。
 
 ### 卸载
 
@@ -139,7 +139,7 @@ OpenRouter API 密钥涉及计费，SayKnow Kit 不以明文存储，使用操�
 - macOS **Keychain** (`com.sayknow.app`)
 - Windows **Credential Manager**
 
-安装程序仅从官方 GitHub Release 获取，并使用 `SHA256SUMS.txt` 校验。v0.4.0 的 macOS 应用仅使用临时签名，没有 Developer ID 或 notarization；Windows 安装程序未使用 Authenticode 签名。Gatekeeper 和 SmartScreen 警告是正常现象。
+安装程序仅从官方 GitHub Release 获取，并使用 `SHA256SUMS.txt` 校验。v0.5.0 的 macOS 应用仅使用临时签名，没有 Developer ID 或 notarization；Windows 安装程序未使用 Authenticode 签名。Gatekeeper 和 SmartScreen 警告是正常现象。
 
 ## 许可
 

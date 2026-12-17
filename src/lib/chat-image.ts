@@ -19,6 +19,8 @@ export type ChatImage = {
   height: number
   /** Original file name when the image came from a file; absent for pastes. */
   name?: string
+  /** Original local filesystem path when dragged/picked in the desktop app. */
+  path?: string
 }
 
 /** Longest edge after downscaling. Plenty for vision models, small enough to store. */
@@ -114,14 +116,34 @@ export async function encodeImage(file: Blob, name?: string): Promise<ChatImage>
   }
 }
 
-/** Image files out of a paste or drop, in the order the OS gave them. */
-export function imageFilesFrom(transfer: DataTransfer | null): File[] {
+/** Convert raw base64 bytes (as returned from Rust) into a Blob for canvas encoding. */
+export function base64ToBlob(data: string, mimeType: string): Blob {
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return new Blob([bytes], { type: mimeType })
+}
+
+/** All files out of a paste or drop, in the order the OS/browser gave them. */
+export function filesFrom(transfer: DataTransfer | null): File[] {
   if (!transfer) return []
   const out: File[] = []
-  for (const item of Array.from(transfer.items)) {
-    if (item.kind !== "file") continue
-    const file = item.getAsFile()
-    if (file && isImageFile(file)) out.push(file)
+  if (transfer.items && transfer.items.length > 0) {
+    for (const item of Array.from(transfer.items)) {
+      if (item.kind !== "file") continue
+      const file = item.getAsFile()
+      if (file) out.push(file)
+    }
+  }
+  if (out.length === 0 && transfer.files && transfer.files.length > 0) {
+    out.push(...Array.from(transfer.files))
   }
   return out
+}
+
+/** Image files out of a paste or drop, in the order the OS gave them. */
+export function imageFilesFrom(transfer: DataTransfer | null): File[] {
+  return filesFrom(transfer).filter(isImageFile)
 }

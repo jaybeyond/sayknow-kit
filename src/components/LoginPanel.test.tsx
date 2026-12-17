@@ -47,3 +47,31 @@ describe("LoginPanel release check", () => {
     expect(screen.queryByRole("button", { name: /Get version/ })).toBeNull()
   })
 })
+
+describe("LoginPanel layout and deferred setup", () => {
+  it("renders the bundled app icon image and lets the user skip setup for later", () => {
+    mocks.status = { state: "idle" }
+    const update = vi.fn()
+    const { container } = render(<LoginPanel update={update} uiLocale="ko" />)
+
+    const img = container.querySelector("img")
+    expect(img).not.toBeNull()
+    expect(img?.getAttribute("src")).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("button", { name: /다음에 설정/ }))
+    expect(update).toHaveBeenCalledWith({ setupSkipped: true })
+  })
+
+  it("shows Base URL only for Custom and switches cleanly to the OAuth account tab", () => {
+    mocks.status = { state: "idle" }
+    render(<LoginPanel update={() => {}} uiLocale="en" />)
+
+    expect(screen.queryByLabelText("Base URL")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: /Custom/ }))
+    expect(screen.getByLabelText("Base URL")).not.toBeNull()
+
+    fireEvent.click(screen.getByRole("tab", { name: /Sign in/ }))
+    expect(screen.queryByLabelText(/API Key/)).toBeNull()
+    expect(screen.getByText("Claude")).not.toBeNull()
+  })
+})

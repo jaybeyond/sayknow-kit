@@ -35,10 +35,11 @@ Switch providers in one window: **OpenRouter BYOK** (Bring Your Own Key, 360+ mo
 - 📚 **Glossary** — keep company names, jargon, and proper nouns consistent
 - ✏️ **Custom system prompt** — edit the translate / refine prompts directly
 
-### Chat
-- 💬 **Chat tab** — lightweight Q&A in the same window. Multi-conversation sidebar with auto-generated titles
-- ♻️ **Regenerate / ✏️ edit / 📋 copy / ⏹ stop** — per-message actions
-- 🧠 **Shared model** — reuses the model you picked for translation
+### Chat (Standard & Coding Mode)
+- 💬 **Standard mode** — lightweight Q&A in the same window with multi-conversation sidebar, auto-generated titles, regenerate / edit / copy / stop, and shared translation models
+- 🧑‍💻 **Coding mode (Sayknow-CLI / `skc`)** — toggle directly from Settings → General or the top tab bar's Settings dropdown (`⚙️`). Connects to local `skc --mode acp` for workspace folder selection, file read/edit with inline diffs, bash execution, web/browser tools, `/skill:` completion, and per-tool permission approval cards
+- ⚡ **One-click `skc` installer** — install or update Bun + `sayknow-cli` in one click from Settings → General (or Coding Mode's setup card) and share your local `~/.skc` credentials, models, skills, and MCP servers
+- 📎 **Files & images** — drag files or images onto the chat input (or paste them, or pick them with the clip button) to send them in both modes; Coding mode passes images, small text files as resources and larger files or folders as real paths
 
 ### Clipboard
 - 📋 **Clipboard history** — everything you copy, captured in the background and searchable across text and notes
@@ -97,11 +98,11 @@ Switch providers in one window: **OpenRouter BYOK** (Bring Your Own Key, 360+ mo
 
 ## Install
 
-### v0.4.0 prebuilt installers (recommended)
+### v0.5.0 prebuilt installers (recommended)
 
 Download only from the [official GitHub Release](https://github.com/jaybeyond/sayknow-kit/releases), and verify the matching file in `SHA256SUMS.txt`.
 
-**macOS (Apple Silicon):** Download `SayKnow-Kit_0.4.0_aarch64.dmg`, open it, and drag `SayKnow Kit.app` into `/Applications`. The v0.4.0 app has an **ad-hoc signature only**—no Developer ID or notarization—so Gatekeeper warnings are expected. macOS 13 and newer no longer accept the right-click bypass: open the app once, then go to **System Settings → Privacy & Security → Open Anyway**. Or clear the quarantine flag yourself:
+**macOS (Apple Silicon):** Download `SayKnow-Kit_0.5.0_aarch64.dmg`, open it, and drag `SayKnow Kit.app` into `/Applications`. The v0.5.0 app has an **ad-hoc signature only**—no Developer ID or notarization—so Gatekeeper warnings are expected. macOS 13 and newer no longer accept the right-click bypass: open the app once, then go to **System Settings → Privacy & Security → Open Anyway**. Or clear the quarantine flag yourself:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/SayKnow Kit.app"
@@ -115,7 +116,7 @@ tccutil reset Accessibility com.sayknow.app
 
 Always move the app to `/Applications` first. Launched from the DMG or Downloads, macOS runs it from a randomized read-only copy where Accessibility permission for built-in brightness can never be stored.
 
-**Windows (x64):** Download `SayKnow-Kit_0.4.0_x64-setup.exe` (NSIS) or `SayKnow-Kit_0.4.0_x64_en-US.msi`, run it, and follow the prompts. The installers are **unsigned**; Windows SmartScreen warnings are expected. Choose **More info → Run anyway** only after checking the official Release and `SHA256SUMS.txt`.
+**Windows (x64):** Download `SayKnow-Kit_0.5.0_x64-setup.exe` (NSIS) or `SayKnow-Kit_0.5.0_x64_en-US.msi`, run it, and follow the prompts. The installers are **unsigned**; Windows SmartScreen warnings are expected. Choose **More info → Run anyway** only after checking the official Release and `SHA256SUMS.txt`.
 
 ### Uninstall
 
@@ -191,7 +192,7 @@ Your OpenRouter key is a **billable credential**, so SayKnow Kit never stores it
 - macOS **Keychain** (`com.sayknow.app`)
 - Windows **Credential Manager**
 
-Download installers only from the official GitHub Release and verify `SHA256SUMS.txt`. The v0.4.0 macOS app is ad-hoc signed without Developer ID or notarization; Windows installers are unsigned without Authenticode. Gatekeeper and SmartScreen warnings are expected.
+Download installers only from the official GitHub Release and verify `SHA256SUMS.txt`. The v0.5.0 macOS app is ad-hoc signed without Developer ID or notarization; Windows installers are unsigned without Authenticode. Gatekeeper and SmartScreen warnings are expected.
 
 ## Development
 

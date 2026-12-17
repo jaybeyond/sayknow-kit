@@ -1,3 +1,4 @@
+import { translate, type UILocale } from "@/i18n"
 import { storage } from "./storage"
 import type { LangCode } from "./openrouter"
 
@@ -74,15 +75,27 @@ export const history = {
   },
 }
 
-export function timeAgo(ts: number): string {
-  const diff = Date.now() - ts
+const relativeFormatters = new Map<UILocale, Intl.RelativeTimeFormat>()
+
+function relativeFormatter(locale: UILocale): Intl.RelativeTimeFormat {
+  let fmt = relativeFormatters.get(locale)
+  if (!fmt) {
+    fmt = new Intl.RelativeTimeFormat(locale, { numeric: "auto" })
+    relativeFormatters.set(locale, fmt)
+  }
+  return fmt
+}
+
+export function timeAgo(ts: number, locale: UILocale): string {
+  const diff = Math.max(0, Date.now() - ts)
   const s = Math.floor(diff / 1000)
-  if (s < 60) return "방금"
+  if (s < 60) return translate(locale, "usage.justNow")
+  const rtf = relativeFormatter(locale)
   const m = Math.floor(s / 60)
-  if (m < 60) return `${m}분 전`
+  if (m < 60) return rtf.format(-m, "minute")
   const h = Math.floor(m / 60)
-  if (h < 24) return `${h}시간 전`
+  if (h < 24) return rtf.format(-h, "hour")
   const d = Math.floor(h / 24)
-  if (d < 7) return `${d}일 전`
-  return new Date(ts).toLocaleDateString("ko-KR")
+  if (d < 7) return rtf.format(-d, "day")
+  return new Date(ts).toLocaleDateString(locale)
 }

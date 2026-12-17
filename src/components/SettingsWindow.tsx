@@ -5,10 +5,13 @@ import {
   Activity,
   BookText,
   Check,
+  Copy,
+  Download,
   ExternalLink,
   Gauge,
   Loader2,
   Play,
+  RefreshCw,
   Zap,
   Eye,
   EyeOff,
@@ -43,16 +46,21 @@ import { GlossaryEditor } from "./GlossaryEditor"
 import { ShortcutsList } from "./ShortcutsList"
 import { useModels } from "@/hooks/useModels"
 import {
+  AUTO_DELAYS,
+  CHAT_MODES,
+  GLASS_TONES,
   POPOVER_OPACITY_MAX,
   POPOVER_OPACITY_MIN,
-  popoverOpacity,
-  AUTO_DELAYS,
-  GLASS_TONES,
-  type GlassTone,
   SURFACE_STYLES,
+  popoverOpacity,
+  type ChatMode,
+  type GlassTone,
   type Settings,
   type SurfaceStyle,
 } from "@/hooks/useSettings"
+import { useSkcStatus } from "@/hooks/useSkcStatus"
+import { SKC_INSTALL_COMMAND, SKC_REPO_URL, type SkcInstallStage } from "@/lib/skc"
+import { IconSwap } from "./motion"
 import { UpdateRow } from "./UpdateRow"
 import type { ThemeMode } from "@/hooks/useTheme"
 import {
@@ -266,10 +274,10 @@ export function SettingsWindow({
 /* Preview of each preset point colour; the values match html[data-tone] in
    index.css. Graphite is dark on light and light on dark, as its accent is. */
 const TONE_SWATCH: Record<Exclude<GlassTone, "custom">, string> = {
-  ember: "bg-[#e2601a]",
-  ocean: "bg-[#1f7ae0]",
-  forest: "bg-[#2f9e5b]",
-  rose: "bg-[#e0446a]",
+  ember: "bg-[#c64e0e]",
+  ocean: "bg-[#1a6dd4]",
+  forest: "bg-[#228249]",
+  rose: "bg-[#d13058]",
   graphite: "bg-[#2c2c2e] dark:bg-[#f2f2f7]",
 }
 const SWATCH =
@@ -349,6 +357,9 @@ function GeneralSection({
   const delayRef = useRef<HTMLDivElement>(null)
   const delayPillRef = useRef<HTMLSpanElement>(null)
   useSlidingPill(delayRef, delayPillRef, String(settings.autoTranslateDelay))
+  const chatModeRef = useRef<HTMLDivElement>(null)
+  const chatModePillRef = useRef<HTMLSpanElement>(null)
+  useSlidingPill(chatModeRef, chatModePillRef, settings.chatMode)
   return (
     <div className="space-y-5">
       <SectionHeader title={t("settings.section.general")} />
@@ -442,6 +453,44 @@ function GeneralSection({
         </Row>
       </Group>
 
+      <Group label={t("tab.chat")}>
+        <Row
+          label={t("settings.chatMode")}
+          description={t("settings.chatMode.body")}
+        >
+          <div ref={chatModeRef} className={cn(SEG_TRACK, "min-w-[210px] grid-cols-2")}>
+            <span
+              ref={chatModePillRef}
+              aria-hidden
+              className="t-pill glass-raised rounded-full"
+            />
+            {CHAT_MODES.map((mode: ChatMode) => {
+              const on = settings.chatMode === mode
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={on}
+                  data-pill-active={on}
+                  className={cn(
+                    SEG_ITEM,
+                    "px-2.5",
+                    on
+                      ? "text-foreground"
+                      : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
+                  )}
+                  onClick={() => update({ chatMode: mode })}
+                >
+                  {t(mode === "coding" ? "settings.chatMode.coding" : "settings.chatMode.standard")}
+                </button>
+              )
+            })}
+          </div>
+        </Row>
+
+        <SkcEngineRow settings={settings} />
+      </Group>
+
       <Group>
         <Row label={t("settings.theme")}>
           <Select
@@ -528,6 +577,203 @@ function GeneralSection({
           </Select>
         </Row>
       </Group>
+    </div>
+  )
+}
+
+function skcStageLabel(stage: SkcInstallStage | null, t: (key: string) => string): string {
+  switch (stage) {
+    case "installing-bun":
+      return t("skc.install.stage.bun")
+    case "installing-skc":
+      return t("skc.install.stage.skc")
+    case "verifying":
+      return t("skc.install.stage.verifying")
+    default:
+      return t("skc.install.stage.checking")
+  }
+}
+
+function SkcEngineRow({ settings }: { settings: Settings }) {
+  const { t } = useT(settings.uiLocale)
+  const {
+    status,
+    updateStatus,
+    staleUpdate,
+    installing,
+    installStage,
+    installLine,
+    installError,
+    recheck,
+    install,
+  } = useSkcStatus({ checkUpdates: true })
+  const [copiedCmd, setCopiedCmd] = useState(false)
+  const desktop = isTauri()
+  const checking = status === null
+  const installed = status?.installed === true
+  const checkingUpdate = installed && updateStatus.state === "checking"
+  const hasUpdate = installed && updateStatus.state === "outdated"
+  const upToDate = installed && updateStatus.state === "current"
+  const checkFailed = installed && updateStatus.state === "failed"
+  const unknownVersion = installed && !status.version && !checkingUpdate
+  const staleNotice = staleUpdate
+    ? t("skc.install.staleAfterUpdate")
+        .replace("{current}", staleUpdate.current)
+        .replace("{latest}", staleUpdate.latest)
+    : null
+  const alertMessage = installError ?? staleNotice
+
+  async function copyInstallCmd() {
+    try {
+      await navigator.clipboard.writeText(SKC_INSTALL_COMMAND)
+      setCopiedCmd(true)
+      window.setTimeout(() => setCopiedCmd(false), 1400)
+    } catch {
+      /* clipboard blocked */
+    }
+  }
+
+  return (
+    <div className="space-y-2 px-3 py-2.5">
+      <div className="flex min-h-7 items-center justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Label className="text-[13px] leading-snug font-medium">
+              {t("provider.preset.skc")}
+            </Label>
+            {checking ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10.5px] text-muted-foreground dark:bg-white/[0.08]">
+                <Loader2 className="size-2.5 animate-spin motion-reduce:animate-none" />
+                {t("chat.agent.checking")}
+              </span>
+            ) : installed ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-emerald-700 dark:text-emerald-400">
+                <span className="size-1.5 rounded-full bg-emerald-500" />
+                {status.version ? `v${status.version}` : t("skc.install.installed")}
+              </span>
+            ) : (
+              <span className="inline-flex items-center rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10.5px] text-muted-foreground dark:bg-white/[0.08]">
+                {t("provider.skc.notInstalled")}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-[12px] leading-snug break-keep text-muted-foreground">
+            {t("settings.skc.body")}
+          </p>
+          {installed && status.path && (
+            <p className="mt-0.5 truncate font-mono text-[10.5px] text-muted-foreground/80">
+              {status.path}
+            </p>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {installing ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled
+              className="h-7 px-2.5 text-[12px]"
+            >
+              <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+              {skcStageLabel(installStage, t)}
+            </Button>
+          ) : !checking && (!installed || hasUpdate || unknownVersion) ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={unknownVersion && !hasUpdate ? "secondary" : "default"}
+              disabled={!desktop}
+              onClick={() => void install()}
+              className="h-7 px-2.5 text-[12px] tabular-nums active:scale-[0.97] motion-reduce:active:scale-100"
+            >
+              <Download className="size-3.5" strokeWidth={1.75} />
+              {!installed
+                ? t("skc.install.button")
+                : hasUpdate
+                  ? t("skc.install.updateTo").replace("{version}", updateStatus.latest)
+                  : t("skc.install.update")}
+            </Button>
+          ) : upToDate ? (
+            <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
+              <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" strokeWidth={2} />
+              {t("update.upToDate")}
+            </span>
+          ) : checkingUpdate ? (
+            <span className="text-[12px] text-muted-foreground">
+              {t("update.checking")}
+            </span>
+          ) : checkFailed ? (
+            <span className="text-[11.5px] text-muted-foreground">
+              {t("update.failed")}
+            </span>
+          ) : null}
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            disabled={installing || checking || checkingUpdate}
+            onClick={recheck}
+            aria-label={t("provider.skc.recheck")}
+            title={t("provider.skc.recheck")}
+            className="size-7 text-muted-foreground active:scale-[0.97] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:text-foreground"
+          >
+            <RefreshCw
+              className={cn(
+                "size-3.5",
+                (checking || checkingUpdate) && "animate-spin motion-reduce:animate-none",
+              )}
+            />
+          </Button>
+        </div>
+      </div>
+
+      {installing && installLine && (
+        <div className="truncate rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground">
+          {installLine}
+        </div>
+      )}
+
+      {alertMessage && !installing && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-[11.5px] leading-snug break-words text-destructive"
+        >
+          {alertMessage}
+        </div>
+      )}
+
+      {!checking && (!installed || alertMessage) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <span className="text-[11px] leading-snug break-keep text-muted-foreground">
+            {t("skc.install.hint")}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void copyInstallCmd()}
+              className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background/70 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground transition-[color,transform] duration-150 active:scale-[0.97] motion-reduce:active:scale-100 [@media(hover:hover)]:hover:text-foreground"
+              title={copiedCmd ? t("copied") : t("copy")}
+            >
+              <span>{SKC_INSTALL_COMMAND}</span>
+              <IconSwap
+                on={copiedCmd}
+                a={<Copy className="size-3" />}
+                b={<Check className="size-3 text-emerald-500" />}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => openExternal(SKC_REPO_URL)}
+              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground underline-offset-2 [@media(hover:hover)]:hover:text-foreground [@media(hover:hover)]:hover:underline"
+            >
+              GitHub
+              <ExternalLink className="size-3" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
