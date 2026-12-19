@@ -8,6 +8,7 @@ vi.mock("./runtime", () => ({ isTauri: () => false }))
 import {
   SKC_UPDATE_CHECK_INTERVAL_MS,
   fetchLatestSkcVersion,
+  parseSkcLoginTranscript,
   resolveSkcUpdateStatus,
 } from "./skc"
 
@@ -84,5 +85,23 @@ describe("fetchLatestSkcVersion", () => {
 
     await expect(fetchLatestSkcVersion({ now: 9_000 })).rejects.toThrow("npm_status_503")
     expect(await fetchLatestSkcVersion({ now: 9_100 })).toBe("0.9.6")
+  })
+})
+
+describe("parseSkcLoginTranscript", () => {
+  it("surfaces the OAuth URL and the unanswered prompt", () => {
+    const out = parseSkcLoginTranscript(
+      "Logging in to anthropic...\nOpen this URL in your browser:\nhttps://claude.ai/oauth/authorize?code=true&state=x\nWaiting for browser authentication...\nPaste the authorization code (or full redirect URL):: ",
+    )
+    expect(out).toEqual({
+      url: "https://claude.ai/oauth/authorize?code=true&state=x",
+      prompt: "Paste the authorization code (or full redirect URL)",
+      notes: ["Waiting for browser authentication..."],
+    })
+  })
+
+  it("has no prompt while the last line is terminated", () => {
+    expect(parseSkcLoginTranscript("Logging in to deepseek...\n").prompt).toBeNull()
+    expect(parseSkcLoginTranscript("")).toEqual({ url: null, prompt: null, notes: [] })
   })
 })

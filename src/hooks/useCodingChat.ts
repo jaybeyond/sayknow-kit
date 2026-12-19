@@ -204,6 +204,9 @@ export function useCodingChat({ settings, updateSettings }: Args) {
   const turnToolsRef = useRef<ChatToolRecord[]>([])
   const turnPlanRef = useRef<AcpPlanEntry[]>([])
   const attachSeqRef = useRef(0)
+  // Resolved when the ACP bridge drops; a provider login waits on this before re-attaching.
+  const disconnectWaitersRef = useRef<Array<() => void>>([])
+  const [attachEpoch, setAttachEpoch] = useState(0)
 
   useEffect(() => {
     sessionIdRef.current = sessionId
@@ -380,6 +383,7 @@ export function useCodingChat({ settings, updateSettings }: Args) {
         if (sendingRef.current) {
           setSending(false)
         }
+        for (const resolve of disconnectWaitersRef.current.splice(0)) resolve()
       },
     }).then((un) => {
       if (disposed) un()
@@ -469,6 +473,7 @@ export function useCodingChat({ settings, updateSettings }: Args) {
   )
 
   // Auto-attach when skc becomes ready and the active conversation/workspace needs a session.
+  // `attachEpoch` re-runs it after a provider login restarted the bridge.
   useEffect(() => {
     if (engineState !== "ready" || !cwd) return
     const convId = current?.id ?? null
@@ -482,7 +487,25 @@ export function useCodingChat({ settings, updateSettings }: Args) {
     const attachKey = `${convId ?? ""}|${cwd}|${current?.sessionId ?? ""}`
     if (inflightAttachRef.current?.key === attachKey) return
     void attachSession(cwd, current?.sessionId, current?.id)
-  }, [engineState, cwd, current?.id, current?.sessionId, attachSession])
+  }, [engineState, cwd, current?.id, current?.sessionId, attachSession, attachEpoch])
+
+  /**
+   * A provider login restarts skc so the new credential is loaded. Wait for the
+   * old bridge's disconnect (it may already have arrived), then re-attach so the
+   * session's model options come from the fresh process.
+   */
+  const reconnectAfterLogin = useCallback(async (restarted: boolean) => {
+    if (restarted && sessionIdRef.current) {
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(resolve, 3000)
+        disconnectWaitersRef.current.push(() => {
+          window.clearTimeout(timer)
+          resolve()
+        })
+      })
+    }
+    setAttachEpoch((n) => n + 1)
+  }, [])
 
   const recordRecentWorkspace = useCallback(
     (dir: string) => {
@@ -799,6 +822,7 @@ export function useCodingChat({ settings, updateSettings }: Args) {
     modeOption,
     thinkingOption,
     setConfigOption,
+    reconnectAfterLogin,
     availableCommands,
     usage,
     phase,

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUp,
-  Brain,
   Check,
   ChevronDown,
   CircleAlert,
@@ -26,6 +25,7 @@ import {
   Workflow,
   X,
 } from "lucide-react"
+import { CodingModelPicker } from "@/components/CodingModelPicker"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -54,7 +54,6 @@ import {
   SKC_INSTALL_COMMAND,
   SKC_REPO_URL,
   workspaceBasename,
-  type AcpConfigOption,
   type SkcInstallStage,
 } from "@/lib/skc"
 import {
@@ -139,6 +138,7 @@ export function CodingChatPanel({ settings, update }: Props) {
     modelOption,
     thinkingOption,
     setConfigOption,
+    reconnectAfterLogin,
     availableCommands,
     usage,
     phase,
@@ -702,24 +702,15 @@ export function CodingChatPanel({ settings, update }: Props) {
 
           {engineState === "ready" && (
             <>
-              {modelOption && (
-                <ComposerModelMenu
-                  currentValue={modelOption.currentValue}
-                  options={modelOption.options}
-                  disabled={sending}
-                  t={t}
-                  onSelect={(val) => void setConfigOption("model", val)}
-                />
-              )}
-
-              {thinkingOption && thinkingOption.options.length > 0 && (
-                <ThinkingLevelMenu
-                  option={thinkingOption}
-                  disabled={sending}
-                  t={t}
-                  onSelect={(val) => void setConfigOption("thinking", val)}
-                />
-              )}
+              <CodingModelPicker
+                modelOption={modelOption}
+                thinkingOption={thinkingOption}
+                disabled={sending}
+                t={t}
+                onSelectModel={(val) => void setConfigOption("model", val)}
+                onSelectThinking={(val) => void setConfigOption("thinking", val)}
+                onLoggedIn={reconnectAfterLogin}
+              />
 
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 {usage && usage.size > 0 && (
@@ -1207,58 +1198,6 @@ export function ComposerModelMenu({
             </CommandGroup>
           </CommandList>
         </Command>
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-function ThinkingLevelMenu({
-  option,
-  disabled,
-  t,
-  onSelect,
-}: {
-  option: AcpConfigOption
-  disabled: boolean
-  t: (key: string) => string
-  onSelect: (value: string) => void
-}) {
-  const [open, setOpen] = useState(false)
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          disabled={disabled}
-          title={t("chat.agent.thinkingLevel")}
-          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100 disabled:opacity-50 data-[state=open]:bg-accent data-[state=open]:text-foreground [@media(hover:hover)]:hover:bg-accent [@media(hover:hover)]:hover:text-foreground"
-        >
-          <Brain className="size-3 shrink-0" strokeWidth={1.75} />
-          <span>{option.currentValue}</span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" side="top" sideOffset={6} className="w-[140px] p-1">
-        {option.options.map((choice) => {
-          const selected = choice.value === option.currentValue
-          return (
-            <button
-              key={choice.value}
-              type="button"
-              onClick={() => {
-                onSelect(choice.value)
-                setOpen(false)
-              }}
-              className={cn(
-                "flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[12px] transition-colors duration-150 [@media(hover:hover)]:hover:bg-accent",
-                selected && "bg-accent font-medium",
-              )}
-            >
-              <span>{choice.name}</span>
-              {selected && <Check className="size-3 text-primary-text" />}
-            </button>
-          )
-        })}
       </PopoverContent>
     </Popover>
   )

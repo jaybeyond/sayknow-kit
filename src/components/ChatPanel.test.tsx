@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import type { Settings } from "@/hooks/useSettings"
 import type {
   AcpPermissionRequestEvent,
@@ -43,6 +43,11 @@ const mocks = vi.hoisted(() => ({
   skcPrompt: vi.fn(),
   skcCancel: vi.fn(),
   skcRespondPermission: vi.fn(),
+  loadSkcAvailableModels: vi.fn(),
+  loadSkcLoginProviders: vi.fn(),
+  skcLogin: vi.fn(),
+  skcLoginInput: vi.fn(),
+  loginOutput: null as ((text: string) => void) | null,
   standardModels: [
     { id: "openai/gpt-4o-mini", name: "GPT-4o mini" },
     { id: "anthropic/claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
@@ -108,6 +113,17 @@ vi.mock("@/lib/skc", async (importOriginal) => {
     skcCancel: (id: string) => mocks.skcCancel(id),
     skcRespondPermission: (reqId: string, outcome: unknown) =>
       mocks.skcRespondPermission(reqId, outcome),
+    loadSkcAvailableModels: (force?: boolean) => mocks.loadSkcAvailableModels(force),
+    loadSkcLoginProviders: () => mocks.loadSkcLoginProviders(),
+    skcLogin: (provider: string) => mocks.skcLogin(provider),
+    skcLoginInput: (text: string) => mocks.skcLoginInput(text),
+    skcLoginCancel: async () => {},
+    listenSkcLoginOutput: async (cb: (text: string) => void) => {
+      mocks.loginOutput = cb
+      return () => {
+        if (mocks.loginOutput === cb) mocks.loginOutput = null
+      }
+    },
     listenSkcEvents: async (h: EventHandlers) => {
       mocks.handlers = h
       return () => {
@@ -219,6 +235,20 @@ beforeEach(() => {
   })
   mocks.skcPrompt.mockReset()
   mocks.skcRespondPermission.mockReset().mockResolvedValue(undefined)
+  mocks.skcSessionSetConfig.mockReset().mockResolvedValue(undefined)
+  mocks.loadSkcAvailableModels.mockReset().mockResolvedValue([
+    { id: "anthropic/claude-opus-4-6", name: "claude-opus-4-6", context_length: 1_000_000 },
+    { id: "anthropic/claude-sonnet-4-5", name: "claude-sonnet-4-5", context_length: 200_000 },
+    { id: "openai-codex/gpt-5.5", name: "gpt-5.5", context_length: 272_000 },
+  ])
+  mocks.loadSkcLoginProviders.mockReset().mockResolvedValue([
+    { id: "anthropic", name: "Anthropic (Claude Pro/Max)" },
+    { id: "deepseek", name: "DeepSeek" },
+    { id: "tavily", name: "Tavily" },
+  ])
+  mocks.skcLogin.mockReset()
+  mocks.skcLoginInput.mockReset().mockResolvedValue(undefined)
+  mocks.loginOutput = null
 })
 
 afterEach(() => cleanup())
@@ -264,18 +294,72 @@ describe("ChatPanel (unified standard & coding mode)", () => {
   it("renders coding controls above the composer and lets the user switch to standard mode", async () => {
     const update = vi.fn()
     const { container } = render(<ChatPanel settings={baseSettings} update={update} />)
-    await waitFor(() => expect(screen.getByRole("button", { name: "Claude Opus 4.6" })).toBeTruthy())
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Claude Opus 4.6, Thinking level: High" })).toBeTruthy(),
+    )
 
     const input = screen.getByPlaceholderText("Ask, edit files, run commands, or /skill…")
     const controls = container.querySelector('[data-slot="chat-composer-controls"]')
     expect(controls).toBeTruthy()
     expect(controls!.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByRole("button", { name: "high" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Ask" })).toBeTruthy()
 
     fireEvent.click(screen.getByRole("button", { name: "Coding" }))
     fireEvent.click(screen.getByRole("button", { name: "Standard" }))
     expect(update).toHaveBeenCalledWith({ chatMode: "standard" })
+  })
+
+  it("groups signed-in models by provider and switches model from the provider rail", async () => {
+    render(<ChatPanel settings={baseSettings} update={vi.fn()} />)
+    const trigger = await screen.findByRole("button", { name: "Claude Opus 4.6, Thinking level: High" })
+    fireEvent.click(trigger)
+
+    expect(await screen.findByRole("button", { name: "Claude", pressed: true })).toBeTruthy()
+    expect(screen.getByRole("option", { name: "Claude Opus 4.6" }).getAttribute("data-current")).toBe("true")
+    expect(screen.getByRole("option", { name: "claude-sonnet-4-5" })).toBeTruthy()
+    expect(screen.queryByRole("option", { name: "gpt-5.5" })).toBeNull()
+
+    fireEvent.click(screen.getByRole("button", { name: "Codex" }))
+    fireEvent.click(await screen.findByRole("option", { name: "gpt-5.5" }))
+    await waitFor(() =>
+      expect(mocks.skcSessionSetConfig).toHaveBeenCalledWith("s-chat-1", "model", "openai-codex/gpt-5.5"),
+    )
+  })
+
+  it("signs in to a provider from the picker, answers its prompt, and re-attaches skc", async () => {
+    let finishLogin: (restarted: boolean) => void = () => {}
+    mocks.skcLogin.mockImplementation(
+      () => new Promise<boolean>((resolve) => (finishLogin = resolve)),
+    )
+    render(<ChatPanel settings={baseSettings} update={vi.fn()} />)
+    fireEvent.click(await screen.findByRole("button", { name: "Claude Opus 4.6, Thinking level: High" }))
+    await waitFor(() => expect(mocks.skcSessionNew).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect provider" }))
+    // Web-search-only providers are not offered for chat models.
+    expect(screen.queryByRole("option", { name: "Tavily" })).toBeNull()
+    expect(within(await screen.findByRole("option", { name: /Anthropic/ })).getByText("Connected")).toBeTruthy()
+    fireEvent.click(screen.getByRole("option", { name: "DeepSeek" }))
+    await waitFor(() => expect(mocks.skcLogin).toHaveBeenCalledWith("deepseek"))
+
+    act(() => {
+      mocks.loginOutput?.("Logging in to deepseek...\nOpen this URL in your browser:\nhttps://platform.deepseek.com/api_keys\n")
+      mocks.loginOutput?.("Paste your DeepSeek API key (sk-...): ")
+    })
+    expect(screen.getByRole("button", { name: "Open in browser" })).toBeTruthy()
+    const key = screen.getByLabelText("Paste your DeepSeek API key (sk-...)")
+    expect(key.getAttribute("type")).toBe("password")
+    fireEvent.change(key, { target: { value: "sk-test" } })
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }))
+    expect(mocks.skcLoginInput).toHaveBeenCalledWith("sk-test")
+    expect(screen.queryByLabelText("Paste your DeepSeek API key (sk-...)")).toBeNull()
+
+    await act(async () => {
+      finishLogin(true)
+    })
+    await waitFor(() => expect(mocks.loadSkcAvailableModels).toHaveBeenCalledWith(true))
+    act(() => mocks.handlers?.onDisconnected?.())
+    await waitFor(() => expect(mocks.skcSessionNew).toHaveBeenCalledTimes(2))
   })
 
   it("offers one-click skc install and mode switch when skc is missing in coding mode", async () => {
