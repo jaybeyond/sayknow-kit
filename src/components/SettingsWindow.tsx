@@ -42,6 +42,7 @@ import { Slider } from "@/components/ui/slider"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ModelPicker } from "./ModelPicker"
 import { ProviderPicker } from "./ProviderPicker"
+import { SkcCodingProvidersSection } from "./SkcProviderLogin"
 import { GlossaryEditor } from "./GlossaryEditor"
 import { ShortcutsList } from "./ShortcutsList"
 import { useModels } from "@/hooks/useModels"
@@ -233,6 +234,14 @@ export function SettingsWindow({
                 update={update}
                 themeMode={themeMode}
                 setThemeMode={setThemeMode}
+                onOpenCodingProviders={() => {
+                  setSection("connection")
+                  window.requestAnimationFrame(() => {
+                    document
+                      .getElementById("settings-skc-providers")
+                      ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                  })
+                }}
               />
             )}
             {section === "shortcuts" && (
@@ -250,6 +259,7 @@ export function SettingsWindow({
                 modelsLoading={modelsLoading}
                 credentialError={credentialError}
                 refreshOAuth={refreshOAuth}
+                onOpenGeneral={() => setSection("general")}
               />
             )}
             {section === "glossary" && (
@@ -344,11 +354,13 @@ function GeneralSection({
   update,
   themeMode,
   setThemeMode,
+  onOpenCodingProviders,
 }: {
   settings: Settings
   update: (p: Partial<Settings>) => void
   themeMode: ThemeMode
   setThemeMode: (m: ThemeMode) => void
+  onOpenCodingProviders?: () => void
 }) {
   const { t } = useT(settings.uiLocale)
   const modeRef = useRef<HTMLDivElement>(null)
@@ -488,7 +500,7 @@ function GeneralSection({
           </div>
         </Row>
 
-        <SkcEngineRow settings={settings} />
+        <SkcEngineRow settings={settings} onOpenCodingProviders={onOpenCodingProviders} />
       </Group>
 
       <Group>
@@ -594,7 +606,13 @@ function skcStageLabel(stage: SkcInstallStage | null, t: (key: string) => string
   }
 }
 
-function SkcEngineRow({ settings }: { settings: Settings }) {
+function SkcEngineRow({
+  settings,
+  onOpenCodingProviders,
+}: {
+  settings: Settings
+  onOpenCodingProviders?: () => void
+}) {
   const { t } = useT(settings.uiLocale)
   const {
     status,
@@ -744,6 +762,23 @@ function SkcEngineRow({ settings }: { settings: Settings }) {
         </div>
       )}
 
+      {!checking && installed && desktop && onOpenCodingProviders && (
+        <div className="flex items-center justify-between gap-2 border-t border-foreground/[0.06] pt-2 dark:border-white/[0.06]">
+          <span className="text-[11.5px] leading-snug break-keep text-muted-foreground">
+            {t("settings.skc.providersHint")}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="h-7 shrink-0 px-2.5 text-[12px] active:scale-[0.97] motion-reduce:active:scale-100"
+            onClick={onOpenCodingProviders}
+          >
+            {t("chat.provider.connect")}
+          </Button>
+        </div>
+      )}
+
       {!checking && (!installed || alertMessage) && (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span className="text-[11px] leading-snug break-keep text-muted-foreground">
@@ -850,6 +885,7 @@ function ConnectionSection({
   modelsLoading,
   credentialError,
   refreshOAuth,
+  onOpenGeneral,
 }: {
   settings: Settings
   update: (p: Partial<Settings>) => void
@@ -858,8 +894,10 @@ function ConnectionSection({
   modelsLoading: boolean
   credentialError?: string | null
   refreshOAuth?: () => void
+  onOpenGeneral?: () => void
 }) {
   const { t } = useT(settings.uiLocale)
+  const { status: skcStatus } = useSkcStatus({ checkUpdates: false })
   return (
     <div className="space-y-5">
       <SectionHeader title={t("settings.section.connection")} />
@@ -946,6 +984,14 @@ function ConnectionSection({
           </div>
         </Row>
       </Group>
+
+      <SkcCodingProvidersSection
+        installed={skcStatus?.installed === true}
+        checking={skcStatus === null}
+        desktop={isTauri()}
+        onOpenInstall={onOpenGeneral}
+        t={t}
+      />
 
       <Button
         variant="ghost"

@@ -32,6 +32,7 @@ const INSTALL_STEP_TIMEOUT: Duration = Duration::from_secs(180);
 /// Browser OAuth callbacks time out after five minutes inside the helper; API
 /// key prompts wait on the user, so give the whole flow a generous ceiling.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const LOCAL_PROBE_TIMEOUT: Duration = Duration::from_millis(400);
 const MAX_INSTALL_LOG_LINES: usize = 20;
 const MAX_LOGIN_ERROR_TAIL: usize = 4096;
 
@@ -686,10 +687,18 @@ fn parse_context_length(token: &str) -> Option<u64> {
     s.parse::<u64>().ok()
 }
 
+fn is_non_chat_model(model: &str) -> bool {
+    let lower = model.to_ascii_lowercase();
+    lower.contains("embedding")
+        || lower.starts_with("embed-")
+        || lower.contains("/embed-")
+        || lower.ends_with("-embed")
+}
+
 /// Parses the "Provider models" table of `skc --list-models`: one row per
-/// model that is usable right now (stored credentials, env keys, or a local
-/// server). The ACP model option lists the whole catalog instead, capped at a
-/// page, so it can neither tell what is signed in nor reach every provider.
+/// model that `skc` reports as available. Placeholders (`context <= 1`) and
+/// embedding-only models are dropped here; keyless local servers are verified
+/// for login and live reachability before returning to the UI.
 fn parse_list_models_output(output: &str) -> Vec<SkcModelItem> {
     let mut items = Vec::new();
     let mut seen = HashSet::new();
@@ -714,6 +723,9 @@ fn parse_list_models_output(output: &str) -> Vec<SkcModelItem> {
         if cols.len() < 2 || (cols[0] == "provider" && cols[1] == "model") {
             continue;
         }
+        if is_non_chat_model(cols[1]) {
+            continue;
+        }
         let context_length = cols.get(2).and_then(|c| parse_context_length(c));
         // Discovery leaves placeholder rows such as `anthropic other 1 1`; a
         // one-token context cannot hold a prompt, so it is not a usable model.
@@ -731,6 +743,202 @@ fn parse_list_models_output(output: &str) -> Vec<SkcModelItem> {
         });
     }
     items
+}
+
+/// Parses `cli.ts status`: a "Logged-in providers:" header, then `id  (status)` rows.
+fn parse_logged_in_providers(output: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for raw in output.lines() {
+        let trimmed = raw.trim();
+        let Some((id, status)) = trimmed.split_once(char::is_whitespace) else {
+            continue;
+        };
+        if is_valid_provider_id(id)
+            && status.trim_start().starts_with('(')
+            && seen.insert(id.to_string())
+        {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
+/// `antigravity-acp` persists its session outside `agent.db` in
+/// `~/.skc/agent/antigravity-personal/skc-provider-state.json`.
+fn antigravity_acp_authenticated(home: Option<&Path>) -> bool {
+    let Some(home) = home else {
+        return false;
+    };
+    let path = home
+        .join(".skc")
+        .join("agent")
+        .join("antigravity-personal")
+        .join("skc-provider-state.json");
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(json) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    let has_auth_time = json
+        .get("authenticatedAt")
+        .and_then(Value::as_u64)
+        .is_some_and(|ts| ts > 0);
+    let has_models = json
+        .get("models")
+        .and_then(Value::as_array)
+        .is_some_and(|models| !models.is_empty());
+    has_auth_time && has_models
+}
+
+/// Local/self-hosted providers that `skc` registers as keyless or caches even
+/// when the daemon is stopped. Each entry maps to `(env_var, default_base_url)`.
+fn local_provider_default_endpoint(provider: &str) -> Option<(&'static str, &'static str)> {
+    match provider {
+        "ollama" => Some(("OLLAMA_BASE_URL", "http://127.0.0.1:11434")),
+        "lm-studio" => Some(("LM_STUDIO_BASE_URL", "http://127.0.0.1:1234/v1")),
+        "llama.cpp" => Some(("LLAMA_CPP_BASE_URL", "http://127.0.0.1:8080")),
+        "vllm" => Some(("VLLM_BASE_URL", "http://127.0.0.1:8000/v1")),
+        "sglang" => Some(("SGLANG_BASE_URL", "http://127.0.0.1:30000/v1")),
+        "omlx" => Some(("OMLX_BASE_URL", "http://127.0.0.1:8000/v1")),
+        _ => None,
+    }
+}
+
+fn parse_host_port(url: &str) -> Option<(String, u16)> {
+    let trimmed = url.trim();
+    let (default_port, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+        (443u16, r)
+    } else if let Some(r) = trimmed.strip_prefix("http://") {
+        (80u16, r)
+    } else {
+        return None;
+    };
+    let authority = rest.split(&['/', '?', '#'][..]).next()?.trim();
+    if authority.is_empty() {
+        return None;
+    }
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    if let Some(rest) = host_port.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        if host.is_empty() {
+            return None;
+        }
+        let port = match after.strip_prefix(':') {
+            Some(p) => p.parse::<u16>().ok()?,
+            None if after.is_empty() => default_port,
+            None => return None,
+        };
+        return Some((host.to_string(), port));
+    }
+    if let Some((host, port_str)) = host_port.rsplit_once(':') {
+        if host.is_empty() {
+            return None;
+        }
+        let port = port_str.parse::<u16>().ok()?;
+        Some((host.to_string(), port))
+    } else {
+        Some((host_port.to_string(), default_port))
+    }
+}
+
+async fn probe_local_provider(provider: &str) -> bool {
+    let Some((env_var, default_url)) = local_provider_default_endpoint(provider) else {
+        return true;
+    };
+    let url = std::env::var(env_var)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default_url.to_string());
+    let Some((host, port)) = parse_host_port(&url) else {
+        return false;
+    };
+    matches!(
+        tokio::time::timeout(
+            LOCAL_PROBE_TIMEOUT,
+            tokio::net::TcpStream::connect((host.as_str(), port)),
+        )
+        .await,
+        Ok(Ok(_))
+    )
+}
+
+/// Drops local/keyless providers that are neither signed in nor reachable right
+/// now, so stale `models.db` rows (e.g. a stopped LM Studio or Ollama) cannot
+/// be offered as selectable models.
+fn filter_usable_models(
+    items: Vec<SkcModelItem>,
+    logged_in: Option<&HashSet<String>>,
+    reachable_local: &HashSet<String>,
+) -> Vec<SkcModelItem> {
+    items
+        .into_iter()
+        .filter(|item| {
+            let provider = item.id.split('/').next().unwrap_or("");
+            if local_provider_default_endpoint(provider).is_some() {
+                if !reachable_local.contains(provider) {
+                    return false;
+                }
+                if let Some(auth) = logged_in {
+                    if !auth.contains(provider) {
+                        return false;
+                    }
+                }
+            }
+            true
+        })
+        .collect()
+}
+
+async fn list_logged_in_providers() -> Result<HashSet<String>, String> {
+    let mut providers = HashSet::new();
+    let mut cmd = login_cli_command()?;
+    cmd.arg("status")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(VERSION_TIMEOUT * 4, cmd.output())
+        .await
+        .map_err(|_| "checking signed-in providers timed out".to_string())?
+        .map_err(|e| format!("failed to check signed-in providers: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(login_error_detail(&err)
+            .unwrap_or_else(|| "failed to check signed-in providers".to_string()));
+    }
+    for id in parse_logged_in_providers(&String::from_utf8_lossy(&output.stdout)) {
+        providers.insert(id);
+    }
+    if antigravity_acp_authenticated(user_home().as_deref()) {
+        providers.insert("antigravity-acp".to_string());
+    }
+    Ok(providers)
+}
+
+async fn restart_bridge_after_auth_change(
+    app: &AppHandle,
+    state: &SkcState,
+    provider: &str,
+) -> bool {
+    let restarted = {
+        let mut guard = state.conn.lock().await;
+        match guard.take() {
+            Some(conn) => {
+                let was_alive = conn.alive.load(Ordering::Acquire);
+                conn.fail_all("provider credentials changed");
+                was_alive
+            }
+            None => false,
+        }
+    };
+    let _ = app.emit(
+        "skc:auth-changed",
+        json!({ "provider": provider, "restarted": restarted }),
+    );
+    restarted
 }
 
 /// Provider ids are passed to the login helper as an argument; keep them to the
@@ -1410,15 +1618,61 @@ pub async fn skc_list_models() -> Result<Vec<SkcModelItem>, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(MODELS_TIMEOUT, cmd.output())
-        .await
-        .map_err(|_| "skc --list-models timed out".to_string())?
-        .map_err(|e| format!("failed to run skc --list-models: {e}"))?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        return Err(err.trim().to_string());
+    let (models_res, logged_in_res) = tokio::join!(
+        async {
+            let output = tokio::time::timeout(MODELS_TIMEOUT, cmd.output())
+                .await
+                .map_err(|_| "skc --list-models timed out".to_string())?
+                .map_err(|e| format!("failed to run skc --list-models: {e}"))?;
+            if !output.status.success() {
+                let err = String::from_utf8_lossy(&output.stderr);
+                return Err(err.trim().to_string());
+            }
+            Ok(parse_list_models_output(&String::from_utf8_lossy(&output.stdout)))
+        },
+        list_logged_in_providers()
+    );
+    let items = models_res?;
+    let logged_in = logged_in_res.ok();
+
+    let mut local_candidates: Vec<String> = items
+        .iter()
+        .filter_map(|item| {
+            let provider = item.id.split('/').next()?;
+            local_provider_default_endpoint(provider)?;
+            if logged_in
+                .as_ref()
+                .is_some_and(|auth| !auth.contains(provider))
+            {
+                return None;
+            }
+            Some(provider.to_string())
+        })
+        .collect();
+    local_candidates.sort();
+    local_candidates.dedup();
+
+    let mut reachable_local = HashSet::new();
+    for provider in local_candidates {
+        if probe_local_provider(&provider).await {
+            reachable_local.insert(provider);
+        }
     }
-    Ok(parse_list_models_output(&String::from_utf8_lossy(&output.stdout)))
+
+    Ok(filter_usable_models(
+        items,
+        logged_in.as_ref(),
+        &reachable_local,
+    ))
+}
+
+/// Providers currently signed in to `skc` (active credentials in `agent.db`
+/// plus authenticated `antigravity-acp` session state).
+#[tauri::command]
+pub async fn skc_logged_in_providers() -> Result<Vec<String>, String> {
+    let mut ids: Vec<String> = list_logged_in_providers().await?.into_iter().collect();
+    ids.sort();
+    Ok(ids)
 }
 
 /// Providers the login helper can sign in to, with their display names.
@@ -1528,15 +1782,36 @@ pub async fn skc_login(
         return Err(login_error_detail(&tail).unwrap_or_else(|| format!("Login exited with {status}")));
     }
 
-    let mut guard = state.conn.lock().await;
-    Ok(match guard.take() {
-        Some(conn) => {
-            let was_alive = conn.alive.load(Ordering::Acquire);
-            conn.fail_all("provider credentials changed");
-            was_alive
-        }
-        None => false,
-    })
+    Ok(restart_bridge_after_auth_change(&app, &state, &provider).await)
+}
+
+/// Signs out of `provider` in `skc` and tears down any live ACP bridge so the
+/// next session stops seeing removed credentials.
+#[tauri::command]
+pub async fn skc_logout(
+    app: AppHandle,
+    state: tauri::State<'_, SkcState>,
+    provider: String,
+) -> Result<bool, String> {
+    if !is_valid_provider_id(&provider) {
+        return Err(format!("Unknown provider: {provider}"));
+    }
+    let mut cmd = login_cli_command()?;
+    cmd.args(["logout", provider.as_str()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(VERSION_TIMEOUT * 4, cmd.output())
+        .await
+        .map_err(|_| "provider sign-out timed out".to_string())?
+        .map_err(|e| format!("failed to sign out: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(login_error_detail(&err)
+            .unwrap_or_else(|| format!("Sign-out exited with {}", output.status)));
+    }
+    Ok(restart_bridge_after_auth_change(&app, &state, &provider).await)
 }
 
 /// Answers the login helper's current prompt (a pasted code or API key; an
@@ -1819,6 +2094,7 @@ provider            model                                 context  max-out  thin
 anthropic           other                                 1        1        -                                  no
 anthropic           claude-opus-4-6                       1M       128K     minimal,low,medium,high,max        yes
 lm-studio           liquid/lfm2-24b-a2b                   33K      8.2K     -                                  no
+lm-studio           text-embedding-nomic-embed-text-v1.5  33K      8.2K     -                                  no
 anthropic           claude-opus-4-6                       1M       128K     minimal,low,medium,high,max        yes
 openai-codex        gpt-5.5                               272K     128K     low,medium,high,xhigh              yes
 ";
@@ -1844,6 +2120,79 @@ openai-codex        gpt-5.5                               272K     128K     low,
             ]
         );
         assert!(parse_list_models_output("No models available. Set API keys in environment variables.\n").is_empty());
+    }
+
+    #[test]
+    fn parses_logged_in_providers_from_status_output() {
+        let sample = "\
+Logged-in providers:
+
+  zai                  (api key)
+  openai-codex         (expires 12/28/2026, 5:51:02 PM)
+  anthropic            (expired)
+  --bad                (api key)
+";
+        assert_eq!(
+            parse_logged_in_providers(sample),
+            vec!["zai", "openai-codex", "anthropic"]
+        );
+        assert!(parse_logged_in_providers("No credentials stored.\nUse 'bunx @sayknow-cli/ai login' to authenticate.\n").is_empty());
+    }
+
+    #[test]
+    fn filters_out_unlogged_or_unreachable_local_providers() {
+        let items = vec![
+            SkcModelItem {
+                id: "anthropic/claude-opus-4-6".into(),
+                name: "claude-opus-4-6".into(),
+                context_length: Some(1_000_000),
+            },
+            SkcModelItem {
+                id: "lm-studio/zai-org/glm-4.7-flash".into(),
+                name: "zai-org/glm-4.7-flash".into(),
+                context_length: Some(128_000),
+            },
+            SkcModelItem {
+                id: "ollama/qwen3:8b".into(),
+                name: "qwen3:8b".into(),
+                context_length: Some(128_000),
+            },
+        ];
+        let logged_in: HashSet<String> = ["anthropic".into(), "ollama".into()].into_iter().collect();
+        // Neither local server is reachable: both lm-studio and ollama are dropped.
+        let empty_local = HashSet::new();
+        let kept = filter_usable_models(items.clone(), Some(&logged_in), &empty_local);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id, "anthropic/claude-opus-4-6");
+
+        // Both servers reachable, but only ollama is logged in: lm-studio stays excluded.
+        let both_local: HashSet<String> = ["lm-studio".into(), "ollama".into()].into_iter().collect();
+        let kept = filter_usable_models(items, Some(&logged_in), &both_local);
+        assert_eq!(
+            kept.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["anthropic/claude-opus-4-6", "ollama/qwen3:8b"]
+        );
+    }
+
+    #[test]
+    fn parses_host_and_port_for_local_provider_endpoints() {
+        assert_eq!(
+            parse_host_port("http://127.0.0.1:1234/v1"),
+            Some(("127.0.0.1".into(), 1234))
+        );
+        assert_eq!(
+            parse_host_port("http://localhost:11434"),
+            Some(("localhost".into(), 11434))
+        );
+        assert_eq!(
+            parse_host_port("https://ollama.internal/v1"),
+            Some(("ollama.internal".into(), 443))
+        );
+        assert_eq!(
+            parse_host_port("http://[::1]:8080/v1"),
+            Some(("::1".into(), 8080))
+        );
+        assert_eq!(parse_host_port("not-a-url"), None);
     }
 
     #[test]
