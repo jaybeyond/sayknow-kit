@@ -38,6 +38,7 @@ Switch providers in one window: **OpenRouter BYOK** (Bring Your Own Key, 360+ mo
 ### Chat (Standard & Coding Mode)
 - 💬 **Standard mode** — lightweight Q&A in the same window with multi-conversation sidebar, auto-generated titles, regenerate / edit / copy / stop, and shared translation models
 - 🧑‍💻 **Coding mode (Sayknow-CLI / `skc`)** — toggle directly from Settings → General or the top tab bar's Settings dropdown (`⚙️`). Connects to local `skc --mode acp` for workspace folder selection, file read/edit with inline diffs, bash execution, web/browser tools, `/skill:` completion, and per-tool permission approval cards
+- 🎛️ **Coding model picker & in-picker sign-in** — switch providers on the left icon rail, search available models sorted newest-first, adjust reasoning effort in the same popover, and sign in to new providers (browser OAuth or API key) directly from the picker without opening a terminal
 - ⚡ **One-click `skc` installer** — install or update Bun + `sayknow-cli` in one click from Settings → General (or Coding Mode's setup card) and share your local `~/.skc` credentials, models, skills, and MCP servers
 - 📎 **Files & images** — drag files or images onto the chat input (or paste them, or pick them with the clip button) to send them in both modes; Coding mode passes images, small text files as resources and larger files or folders as real paths
 

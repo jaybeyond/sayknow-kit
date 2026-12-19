@@ -238,10 +238,17 @@ export type AcpSessionSummary = {
   updatedAt?: string
 }
 
+/** A model usable right now, from `skc --list-models`; `id` is `provider/model`. */
 export type SkcModelItem = {
   id: string
   name: string
   context_length?: number
+}
+
+/** A provider skc's login helper can sign in to. */
+export type SkcLoginProvider = {
+  id: string
+  name: string
 }
 
 const OFFLINE_STATUS: SkcStatus = {
@@ -431,6 +438,99 @@ export async function skcRespondPermission(
 export async function skcListModels(): Promise<SkcModelItem[]> {
   if (!isTauri()) return []
   return invoke<SkcModelItem[]>("skc_list_models")
+}
+
+export async function skcLoginProviders(): Promise<SkcLoginProvider[]> {
+  if (!isTauri()) return []
+  return invoke<SkcLoginProvider[]>("skc_login_providers")
+}
+
+// `skc --list-models` takes seconds, so usable models and login providers are
+// fetched once per app session and shared; a provider login refreshes models.
+let availableModelsRequest: Promise<SkcModelItem[]> | null = null
+let loginProvidersRequest: Promise<SkcLoginProvider[]> | null = null
+
+export function loadSkcAvailableModels(force = false): Promise<SkcModelItem[]> {
+  if (force || !availableModelsRequest) {
+    const request = skcListModels()
+    availableModelsRequest = request
+    request.catch(() => {
+      if (availableModelsRequest === request) availableModelsRequest = null
+    })
+  }
+  return availableModelsRequest
+}
+
+export function loadSkcLoginProviders(): Promise<SkcLoginProvider[]> {
+  if (!loginProvidersRequest) {
+    const request = skcLoginProviders()
+    loginProvidersRequest = request
+    request.catch(() => {
+      if (loginProvidersRequest === request) loginProvidersRequest = null
+    })
+  }
+  return loginProvidersRequest
+}
+
+export function resetSkcCatalogCache(): void {
+  availableModelsRequest = null
+  loginProvidersRequest = null
+}
+
+/**
+ * Runs skc's login helper for `provider` until it exits. Output streams through
+ * {@link listenSkcLoginOutput}; prompts are answered with {@link skcLoginInput}.
+ * Resolves to whether the running skc bridge was restarted to load the new
+ * credential.
+ */
+export async function skcLogin(provider: string): Promise<boolean> {
+  if (!isTauri()) throw new Error("Provider sign-in requires the desktop app.")
+  return invoke<boolean>("skc_login", { provider })
+}
+
+export async function skcLoginInput(text: string): Promise<void> {
+  await invoke("skc_login_input", { text })
+}
+
+export async function skcLoginCancel(): Promise<void> {
+  if (!isTauri()) return
+  await invoke("skc_login_cancel")
+}
+
+export async function listenSkcLoginOutput(onText: (text: string) => void): Promise<() => void> {
+  if (!isTauri()) return () => {}
+  const { listen } = await import("@tauri-apps/api/event")
+  return listen<{ text: string }>("skc:login-output", (e) => onText(e.payload.text))
+}
+
+export type SkcLoginTranscript = {
+  /** First URL the helper printed: the OAuth page or where to create an API key. */
+  url: string | null
+  /** The question waiting for an answer, if the helper is blocked on input. */
+  prompt: string | null
+  /** Last status lines worth showing (instructions, progress). */
+  notes: string[]
+}
+
+const LOGIN_URL_RE = /https?:\/\/[^\s"'<>]+/
+const LOGIN_NOISE_RE = /^(Logging in to |Open this URL in your browser|Credentials saved to )/
+
+/**
+ * Reads the login helper's output. Its prompts are readline questions written
+ * without a trailing newline, while every other line ends in one, so trailing
+ * text after the last newline is exactly the pending prompt.
+ */
+export function parseSkcLoginTranscript(transcript: string): SkcLoginTranscript {
+  const lines = transcript.split("\n")
+  const pending = (lines.pop() ?? "").trim()
+  const notes = lines
+    .map((line) => line.trim())
+    .filter((line) => line && !LOGIN_URL_RE.test(line) && !LOGIN_NOISE_RE.test(line))
+  return {
+    url: transcript.match(LOGIN_URL_RE)?.[0] ?? null,
+    prompt: pending ? pending.replace(/[\s:]+$/, "") : null,
+    notes: notes.slice(-2),
+  }
 }
 
 export async function skcPromptOneshot(opts: {

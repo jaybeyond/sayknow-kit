@@ -17,17 +17,23 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 
 const INIT_TIMEOUT: Duration = Duration::from_secs(15);
 const RPC_TIMEOUT: Duration = Duration::from_secs(45);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(4);
-const MODELS_TIMEOUT: Duration = Duration::from_secs(10);
+/// `skc --list-models` resolves every provider's catalog (some over the
+/// network), so it routinely takes several seconds.
+const MODELS_TIMEOUT: Duration = Duration::from_secs(30);
 const ONESHOT_TIMEOUT: Duration = Duration::from_secs(90);
 const INSTALL_STEP_TIMEOUT: Duration = Duration::from_secs(180);
+/// Browser OAuth callbacks time out after five minutes inside the helper; API
+/// key prompts wait on the user, so give the whole flow a generous ceiling.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_INSTALL_LOG_LINES: usize = 20;
+const MAX_LOGIN_ERROR_TAIL: usize = 4096;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +58,24 @@ pub struct SkcModelItem {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_length: Option<u64>,
+}
+
+/// A provider the login helper can authenticate (OAuth or API key).
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct SkcLoginProvider {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct SkcLoginOutput {
+    text: String,
+}
+
+/// The one provider login that may run at a time.
+struct LoginHandle {
+    pid: Option<u32>,
+    stdin_tx: mpsc::UnboundedSender<String>,
 }
 
 struct PendingPermission {
@@ -209,6 +233,7 @@ pub struct SkcState {
     conn: AsyncMutex<Option<Arc<AcpConnection>>>,
     oneshots: StdMutex<HashMap<String, u32>>,
     installing: AtomicBool,
+    login: StdMutex<Option<LoginHandle>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -473,6 +498,12 @@ fn prepare_command(bin_path: &Path) -> Command {
 
 /// Strip ANSI CSI/OSC escape sequences and control characters from installer output.
 fn sanitize_output_line(raw: &str) -> String {
+    strip_terminal_codes(raw, false).trim().to_string()
+}
+
+/// Strip ANSI CSI/OSC escape sequences and control characters, optionally
+/// keeping line breaks so multi-line output survives.
+fn strip_terminal_codes(raw: &str, keep_newlines: bool) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -505,11 +536,11 @@ fn sanitize_output_line(raw: &str) -> String {
             }
             continue;
         }
-        if !ch.is_control() || ch == '\t' {
+        if !ch.is_control() || ch == '\t' || (keep_newlines && ch == '\n') {
             out.push(ch);
         }
     }
-    out.trim().to_string()
+    out
 }
 
 async fn drain_stream<R: AsyncRead + Unpin>(
@@ -655,40 +686,182 @@ fn parse_context_length(token: &str) -> Option<u64> {
     s.parse::<u64>().ok()
 }
 
-/// Parses `skc --list-models` tabular output into selectable models.
+/// Parses the "Provider models" table of `skc --list-models`: one row per
+/// model that is usable right now (stored credentials, env keys, or a local
+/// server). The ACP model option lists the whole catalog instead, capped at a
+/// page, so it can neither tell what is signed in nor reach every provider.
 fn parse_list_models_output(output: &str) -> Vec<SkcModelItem> {
     let mut items = Vec::new();
     let mut seen = HashSet::new();
+    let mut in_provider_table = false;
     for raw in output.lines() {
         let line = raw.trim();
-        if line.is_empty()
-            || line.starts_with("Canonical")
-            || line.starts_with("canonical")
-            || line.starts_with("---")
-            || line.starts_with("Provider")
-        {
+        match line {
+            "Provider models" => {
+                in_provider_table = true;
+                continue;
+            }
+            "Canonical models" => {
+                in_provider_table = false;
+                continue;
+            }
+            _ => {}
+        }
+        if !in_provider_table {
             continue;
         }
         let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() < 2 {
+        if cols.len() < 2 || (cols[0] == "provider" && cols[1] == "model") {
             continue;
         }
-        let canonical = cols[0];
-        let selected = cols[1];
-        if !selected.contains('/') {
+        let context_length = cols.get(2).and_then(|c| parse_context_length(c));
+        // Discovery leaves placeholder rows such as `anthropic other 1 1`; a
+        // one-token context cannot hold a prompt, so it is not a usable model.
+        if context_length.is_some_and(|n| n <= 1) {
             continue;
         }
-        if !seen.insert(selected.to_string()) {
+        let id = format!("{}/{}", cols[0], cols[1]);
+        if !seen.insert(id.clone()) {
             continue;
         }
-        let context_length = cols.get(3).and_then(|c| parse_context_length(c));
         items.push(SkcModelItem {
-            id: selected.to_string(),
-            name: canonical.to_string(),
+            id,
+            name: cols[1].to_string(),
             context_length,
         });
     }
     items
+}
+
+/// Provider ids are passed to the login helper as an argument; keep them to the
+/// shape every skc provider id has so nothing can pose as a flag.
+fn is_valid_provider_id(id: &str) -> bool {
+    let mut bytes = id.bytes();
+    matches!(bytes.next(), Some(b) if b.is_ascii_lowercase() || b.is_ascii_digit())
+        && id.len() <= 64
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Parses `cli.ts list`: an "Available providers:" header, then `id  Name` rows.
+fn parse_login_providers(output: &str) -> Vec<SkcLoginProvider> {
+    output
+        .lines()
+        .filter_map(|raw| {
+            let (id, name) = raw.trim().split_once(char::is_whitespace)?;
+            is_valid_provider_id(id).then(|| SkcLoginProvider {
+                id: id.to_string(),
+                name: name.trim().to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Where `@sayknow-cli/ai`'s CLI lives: the non-TUI entry point that runs a
+/// provider's OAuth or API-key flow and stores the credential in the agent
+/// database `skc` reads. The copy nested under `coding-agent` (the exact version
+/// skc depends on) comes before the hoisted one.
+fn login_cli_candidates(skc_real: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut packages = Vec::new();
+    if let Some(pkg) = skc_real.and_then(|real| {
+        real.ancestors().find(|dir| {
+            dir.file_name() == Some("coding-agent".as_ref())
+                && dir.parent().and_then(Path::file_name) == Some("@sayknow-cli".as_ref())
+        })
+    }) {
+        packages.push(pkg.to_path_buf());
+    }
+    if let Some(home) = home {
+        packages.push(
+            home.join(".bun")
+                .join("install")
+                .join("global")
+                .join("node_modules")
+                .join("@sayknow-cli")
+                .join("coding-agent"),
+        );
+    }
+    let ai_cli = |scope: &Path| scope.join("ai").join("src").join("cli.ts");
+    let mut out: Vec<PathBuf> = Vec::new();
+    for pkg in packages {
+        for candidate in [
+            Some(ai_cli(&pkg.join("node_modules").join("@sayknow-cli"))),
+            pkg.parent().map(ai_cli),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !out.contains(&candidate) {
+                out.push(candidate);
+            }
+        }
+    }
+    out
+}
+
+fn login_cli_command() -> Result<Command, String> {
+    let skc_real = resolve_skc_bin().and_then(|bin| std::fs::canonicalize(bin).ok());
+    let script = login_cli_candidates(skc_real.as_deref(), user_home().as_deref())
+        .into_iter()
+        .find(|path| path.is_file());
+    match (resolve_bun_bin(), script) {
+        (Some(bun), Some(script)) => {
+            let mut cmd = prepare_command(&bun);
+            cmd.arg(script);
+            Ok(cmd)
+        }
+        _ => Err(
+            "This Sayknow-CLI install has no provider login helper. Run `skc` in a terminal and use /login."
+                .to_string(),
+        ),
+    }
+}
+
+/// Last non-empty stderr line, minus the helper's `Error: ` prefix.
+fn login_error_detail(tail: &str) -> Option<String> {
+    let line = tail.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    Some(line.strip_prefix("Error: ").unwrap_or(line).to_string())
+}
+
+/// Streams a login helper pipe to the webview as sanitized text chunks. Prompts
+/// are written without a trailing newline, so this cannot be line-buffered.
+async fn stream_login_output<R: AsyncRead + Unpin>(
+    mut reader: R,
+    app: AppHandle,
+    tail: Option<Arc<StdMutex<String>>>,
+) {
+    let mut buf = [0u8; 4096];
+    let mut pending: Vec<u8> = Vec::new();
+    loop {
+        let n = match reader.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        pending.extend_from_slice(&buf[..n]);
+        // Hold back a multi-byte character split across reads.
+        let complete = match std::str::from_utf8(&pending) {
+            Ok(text) => text.len(),
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            Err(_) => pending.len(),
+        };
+        let chunk: Vec<u8> = pending.drain(..complete).collect();
+        let text = strip_terminal_codes(&String::from_utf8_lossy(&chunk), true);
+        if text.is_empty() {
+            continue;
+        }
+        if let Some(tail) = &tail {
+            if let Ok(mut t) = tail.lock() {
+                t.push_str(&text);
+                if t.len() > MAX_LOGIN_ERROR_TAIL {
+                    let mut cut = t.len() - MAX_LOGIN_ERROR_TAIL;
+                    while !t.is_char_boundary(cut) {
+                        cut += 1;
+                    }
+                    t.drain(..cut);
+                }
+            }
+        }
+        let _ = app.emit("skc:login-output", SkcLoginOutput { text });
+    }
 }
 
 async fn spawn_acp_connection(app: AppHandle) -> Result<Arc<AcpConnection>, String> {
@@ -1248,6 +1421,154 @@ pub async fn skc_list_models() -> Result<Vec<SkcModelItem>, String> {
     Ok(parse_list_models_output(&String::from_utf8_lossy(&output.stdout)))
 }
 
+/// Providers the login helper can sign in to, with their display names.
+#[tauri::command]
+pub async fn skc_login_providers() -> Result<Vec<SkcLoginProvider>, String> {
+    let mut cmd = login_cli_command()?;
+    cmd.arg("list")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(VERSION_TIMEOUT * 4, cmd.output())
+        .await
+        .map_err(|_| "listing login providers timed out".to_string())?
+        .map_err(|e| format!("failed to list login providers: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(login_error_detail(&err).unwrap_or_else(|| "failed to list login providers".to_string()));
+    }
+    Ok(parse_login_providers(&String::from_utf8_lossy(&output.stdout)))
+}
+
+/// Signs in to `provider` through skc's own login helper (browser OAuth or a
+/// pasted API key), streaming its output as `skc:login-output` events. Input
+/// it asks for arrives through `skc_login_input`.
+///
+/// The ACP process caches credentials in memory, so on success the bridge is
+/// torn down and the next request starts a fresh `skc` that sees the new
+/// provider. Returns whether a live bridge was restarted (the webview then
+/// waits for `skc:disconnected` before re-attaching its session).
+#[tauri::command]
+pub async fn skc_login(
+    app: AppHandle,
+    state: tauri::State<'_, SkcState>,
+    provider: String,
+) -> Result<bool, String> {
+    if !is_valid_provider_id(&provider) {
+        return Err(format!("Unknown provider: {provider}"));
+    }
+    let mut cmd = login_cli_command()?;
+    cmd.args(["login", provider.as_str()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    struct LoginSlot<'a>(&'a StdMutex<Option<LoginHandle>>);
+    impl Drop for LoginSlot<'_> {
+        fn drop(&mut self) {
+            if let Ok(mut slot) = self.0.lock() {
+                slot.take();
+            }
+        }
+    }
+
+    let mut child = {
+        let mut slot = state
+            .login
+            .lock()
+            .map_err(|_| "login state is unavailable".to_string())?;
+        if slot.is_some() {
+            return Err("Another provider login is already in progress.".to_string());
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to start the login helper: {e}"))?;
+        let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<String>();
+        if let Some(mut stdin) = child.stdin.take() {
+            tokio::spawn(async move {
+                while let Some(line) = stdin_rx.recv().await {
+                    if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        *slot = Some(LoginHandle {
+            pid: child.id(),
+            stdin_tx,
+        });
+        child
+    };
+    let _slot = LoginSlot(&state.login);
+
+    let stderr_tail = Arc::new(StdMutex::new(String::new()));
+    let stdout_task = child
+        .stdout
+        .take()
+        .map(|out| tokio::spawn(stream_login_output(out, app.clone(), None)));
+    let stderr_task = child.stderr.take().map(|err| {
+        tokio::spawn(stream_login_output(err, app.clone(), Some(Arc::clone(&stderr_tail))))
+    });
+
+    let status = match tokio::time::timeout(LOGIN_TIMEOUT, child.wait()).await {
+        Ok(Ok(status)) => status,
+        Ok(Err(e)) => return Err(format!("login failed: {e}")),
+        Err(_) => {
+            let _ = child.start_kill();
+            return Err("Login timed out.".to_string());
+        }
+    };
+    for task in [stdout_task, stderr_task].into_iter().flatten() {
+        let _ = task.await;
+    }
+    if !status.success() {
+        let tail = stderr_tail.lock().map(|t| t.clone()).unwrap_or_default();
+        return Err(login_error_detail(&tail).unwrap_or_else(|| format!("Login exited with {status}")));
+    }
+
+    let mut guard = state.conn.lock().await;
+    Ok(match guard.take() {
+        Some(conn) => {
+            let was_alive = conn.alive.load(Ordering::Acquire);
+            conn.fail_all("provider credentials changed");
+            was_alive
+        }
+        None => false,
+    })
+}
+
+/// Answers the login helper's current prompt (a pasted code or API key; an
+/// empty line accepts its default).
+#[tauri::command]
+pub fn skc_login_input(state: tauri::State<'_, SkcState>, text: String) -> Result<(), String> {
+    let slot = state
+        .login
+        .lock()
+        .map_err(|_| "login state is unavailable".to_string())?;
+    let handle = slot
+        .as_ref()
+        .ok_or_else(|| "No provider login is running.".to_string())?;
+    let line: String = text.chars().filter(|c| *c != '\r' && *c != '\n').collect();
+    handle
+        .stdin_tx
+        .send(format!("{line}\n"))
+        .map_err(|_| "The login helper is no longer running.".to_string())
+}
+
+#[tauri::command]
+pub fn skc_login_cancel(state: tauri::State<'_, SkcState>) {
+    let pid = state
+        .login
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().and_then(|h| h.pid));
+    if let Some(pid) = pid {
+        terminate_pid(pid);
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OneshotRequest {
@@ -1377,7 +1698,7 @@ fn resolve_valid_cwd(cwd: &str) -> Result<String, String> {
 }
 
 /// Gracefully closes the active ACP bridge and cancels any in-flight one-shot
-/// processes when SayKnow Kit exits.
+/// or login processes when SayKnow Kit exits.
 pub fn shutdown(app: &AppHandle) {
     let Some(state) = app.try_state::<SkcState>() else {
         return;
@@ -1392,6 +1713,9 @@ pub fn shutdown(app: &AppHandle) {
             terminate_pid(pid);
         }
     };
+    if let Some(pid) = state.login.lock().ok().and_then(|slot| slot.as_ref().and_then(|h| h.pid)) {
+        terminate_pid(pid);
+    }
 }
 
 #[cfg(test)]
@@ -1475,13 +1799,28 @@ mod tests {
     }
 
     #[test]
-    fn parses_list_models_table() {
+    fn keeps_line_breaks_when_stripping_streamed_login_output() {
+        assert_eq!(
+            strip_terminal_codes("\x1b[32mOpen this URL:\x1b[0m\r\nhttps://x.test\nPaste key: ", true),
+            "Open this URL:\nhttps://x.test\nPaste key: "
+        );
+    }
+
+    #[test]
+    fn parses_only_the_provider_models_table() {
         let sample = "\
 Canonical models
 canonical                             selected                                        variants  context  max-out
 claude-opus-4-6                       anthropic/claude-opus-4-6                       10        1M       128K
-claude-haiku-4-5                      anthropic/claude-haiku-4-5                      2         200K     64K
-duplicate-entry                       anthropic/claude-haiku-4-5                      1         200K     64K
+grok-4.3                              cursor/grok-4.3                                 2         1M       30K
+
+Provider models
+provider            model                                 context  max-out  thinking                           images
+anthropic           other                                 1        1        -                                  no
+anthropic           claude-opus-4-6                       1M       128K     minimal,low,medium,high,max        yes
+lm-studio           liquid/lfm2-24b-a2b                   33K      8.2K     -                                  no
+anthropic           claude-opus-4-6                       1M       128K     minimal,low,medium,high,max        yes
+openai-codex        gpt-5.5                               272K     128K     low,medium,high,xhigh              yes
 ";
         let items = parse_list_models_output(sample);
         assert_eq!(
@@ -1493,12 +1832,87 @@ duplicate-entry                       anthropic/claude-haiku-4-5                
                     context_length: Some(1_000_000),
                 },
                 SkcModelItem {
-                    id: "anthropic/claude-haiku-4-5".into(),
-                    name: "claude-haiku-4-5".into(),
-                    context_length: Some(200_000),
+                    id: "lm-studio/liquid/lfm2-24b-a2b".into(),
+                    name: "liquid/lfm2-24b-a2b".into(),
+                    context_length: Some(33_000),
+                },
+                SkcModelItem {
+                    id: "openai-codex/gpt-5.5".into(),
+                    name: "gpt-5.5".into(),
+                    context_length: Some(272_000),
                 },
             ]
         );
+        assert!(parse_list_models_output("No models available. Set API keys in environment variables.\n").is_empty());
+    }
+
+    #[test]
+    fn parses_login_providers_and_rejects_flag_like_ids() {
+        let sample = "\
+Available providers:
+
+  anthropic            Anthropic (Claude Pro/Max)
+  xiaomi-token-plan-sgp Xiaomi Token Plan (Singapore)
+  --evil               Not a provider
+";
+        assert_eq!(
+            parse_login_providers(sample),
+            vec![
+                SkcLoginProvider {
+                    id: "anthropic".into(),
+                    name: "Anthropic (Claude Pro/Max)".into(),
+                },
+                SkcLoginProvider {
+                    id: "xiaomi-token-plan-sgp".into(),
+                    name: "Xiaomi Token Plan (Singapore)".into(),
+                },
+            ]
+        );
+        assert!(is_valid_provider_id("openai-codex"));
+        assert!(!is_valid_provider_id("-p"));
+        assert!(!is_valid_provider_id("Anthropic"));
+        assert!(!is_valid_provider_id("a b"));
+        assert!(!is_valid_provider_id(""));
+    }
+
+    #[test]
+    fn finds_the_login_helper_next_to_the_installed_coding_agent() {
+        let real = Path::new("/opt/bun/node_modules/@sayknow-cli/coding-agent/bin/skc.js");
+        let home = Path::new("/Users/me");
+        let global = home.join(".bun/install/global/node_modules/@sayknow-cli");
+        assert_eq!(
+            login_cli_candidates(Some(real), Some(home)),
+            vec![
+                PathBuf::from("/opt/bun/node_modules/@sayknow-cli/coding-agent/node_modules/@sayknow-cli/ai/src/cli.ts"),
+                PathBuf::from("/opt/bun/node_modules/@sayknow-cli/ai/src/cli.ts"),
+                global.join("coding-agent/node_modules/@sayknow-cli/ai/src/cli.ts"),
+                global.join("ai/src/cli.ts"),
+            ]
+        );
+        // A compiled or unrelated `skc` only falls back to the default bun global dir.
+        assert_eq!(
+            login_cli_candidates(Some(Path::new("/usr/local/bin/skc")), Some(home)).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn reports_the_login_helpers_last_error_line() {
+        assert_eq!(
+            login_error_detail("Logging in…\nError: Login cancelled\n\n").as_deref(),
+            Some("Login cancelled")
+        );
+        assert_eq!(login_error_detail("  \n"), None);
+    }
+
+    #[tokio::test]
+    #[ignore = "Runs the installed Sayknow-CLI; read-only (lists models and login providers)"]
+    async fn live_installed_skc_lists_models_and_login_providers() {
+        let models = skc_list_models().await.expect("skc --list-models");
+        let providers = skc_login_providers().await.expect("login helper list");
+        println!("{} models, {} login providers", models.len(), providers.len());
+        assert!(providers.iter().any(|p| p.id == "anthropic"));
+        assert!(models.iter().all(|m| m.id.contains('/') && m.context_length.is_none_or(|n| n > 1)));
     }
 
     #[test]
