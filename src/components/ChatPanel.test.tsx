@@ -44,10 +44,12 @@ const mocks = vi.hoisted(() => ({
   skcCancel: vi.fn(),
   skcRespondPermission: vi.fn(),
   loadSkcAvailableModels: vi.fn(),
+  loadSkcLoggedInProviders: vi.fn(),
   loadSkcLoginProviders: vi.fn(),
   skcLogin: vi.fn(),
   skcLoginInput: vi.fn(),
   loginOutput: null as ((text: string) => void) | null,
+  authChanged: null as ((event: { provider: string; restarted: boolean }) => void) | null,
   standardModels: [
     { id: "openai/gpt-4o-mini", name: "GPT-4o mini" },
     { id: "anthropic/claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
@@ -114,10 +116,17 @@ vi.mock("@/lib/skc", async (importOriginal) => {
     skcRespondPermission: (reqId: string, outcome: unknown) =>
       mocks.skcRespondPermission(reqId, outcome),
     loadSkcAvailableModels: (force?: boolean) => mocks.loadSkcAvailableModels(force),
+    loadSkcLoggedInProviders: (force?: boolean) => mocks.loadSkcLoggedInProviders(force),
     loadSkcLoginProviders: () => mocks.loadSkcLoginProviders(),
     skcLogin: (provider: string) => mocks.skcLogin(provider),
     skcLoginInput: (text: string) => mocks.skcLoginInput(text),
     skcLoginCancel: async () => {},
+    listenSkcAuthChanged: async (cb: (event: { provider: string; restarted: boolean }) => void) => {
+      mocks.authChanged = cb
+      return () => {
+        if (mocks.authChanged === cb) mocks.authChanged = null
+      }
+    },
     listenSkcLoginOutput: async (cb: (text: string) => void) => {
       mocks.loginOutput = cb
       return () => {
@@ -241,6 +250,7 @@ beforeEach(() => {
     { id: "anthropic/claude-sonnet-4-5", name: "claude-sonnet-4-5", context_length: 200_000 },
     { id: "openai-codex/gpt-5.5", name: "gpt-5.5", context_length: 272_000 },
   ])
+  mocks.loadSkcLoggedInProviders.mockReset().mockResolvedValue(["anthropic", "openai-codex"])
   mocks.loadSkcLoginProviders.mockReset().mockResolvedValue([
     { id: "anthropic", name: "Anthropic (Claude Pro/Max)" },
     { id: "deepseek", name: "DeepSeek" },
@@ -249,6 +259,7 @@ beforeEach(() => {
   mocks.skcLogin.mockReset()
   mocks.skcLoginInput.mockReset().mockResolvedValue(undefined)
   mocks.loginOutput = null
+  mocks.authChanged = null
 })
 
 afterEach(() => cleanup())
@@ -324,6 +335,46 @@ describe("ChatPanel (unified standard & coding mode)", () => {
     await waitFor(() =>
       expect(mocks.skcSessionSetConfig).toHaveBeenCalledWith("s-chat-1", "model", "openai-codex/gpt-5.5"),
     )
+  })
+
+  it("hides unauthenticated/unusable providers even if the session was previously on one", async () => {
+    mocks.skcSessionNew.mockResolvedValueOnce({
+      sessionId: "s-chat-1",
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "lm-studio/zai-org/glm-4.7-flash",
+          options: [
+            { value: "lm-studio/zai-org/glm-4.7-flash", name: "lm-studio/zai-org/glm-4.7-flash" },
+            { value: "anthropic/claude-opus-4-6", name: "anthropic/claude-opus-4-6" },
+          ],
+        },
+      ],
+    })
+    render(<ChatPanel settings={baseSettings} update={vi.fn()} />)
+    const trigger = await screen.findByRole("button", { name: "Choose model" })
+    fireEvent.click(trigger)
+
+    // LM Studio is not logged in / usable, so it must not appear on the rail;
+    // the picker opens on the first usable signed-in provider instead.
+    expect(await screen.findByRole("button", { name: "Claude", pressed: true })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "LM Studio" })).toBeNull()
+    expect(screen.queryByRole("option", { name: /glm-4\.7-flash/ })).toBeNull()
+    // Redundant provider prefix is stripped from the display name.
+    expect(screen.getByRole("option", { name: "claude-opus-4-6" })).toBeTruthy()
+  })
+
+  it("prompts to sign in when no coding providers are signed in", async () => {
+    mocks.loadSkcAvailableModels.mockResolvedValueOnce([])
+    mocks.loadSkcLoggedInProviders.mockResolvedValueOnce([])
+    render(<ChatPanel settings={baseSettings} update={vi.fn()} />)
+    fireEvent.click(await screen.findByRole("button", { name: /Choose model/ }))
+
+    expect(await screen.findByText("Sign-in required")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }))
+    expect(await screen.findByRole("option", { name: "DeepSeek" })).toBeTruthy()
   })
 
   it("signs in to a provider from the picker, answers its prompt, and re-attaches skc", async () => {

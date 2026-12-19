@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import type { SkcInstallProgress, SkcStatus } from "@/lib/skc"
 
 const mocks = vi.hoisted(() => ({
@@ -14,6 +14,13 @@ const mocks = vi.hoisted(() => ({
   getSkcStatus: vi.fn(),
   installSkc: vi.fn(),
   fetchLatestSkcVersion: vi.fn(),
+  loadSkcLoggedInProviders: vi.fn(),
+  loadSkcAvailableModels: vi.fn(),
+  loadSkcLoginProviders: vi.fn(),
+  skcLogin: vi.fn(),
+  skcLogout: vi.fn(),
+  skcLoginInput: vi.fn(),
+  onLoginOutput: null as ((text: string) => void) | null,
   onProgress: null as ((p: SkcInstallProgress) => void) | null,
   onStatusChanged: null as ((s: SkcStatus) => void) | null,
 }))
@@ -49,6 +56,20 @@ vi.mock("@/lib/skc", async (importOriginal) => {
         if (mocks.onStatusChanged === cb) mocks.onStatusChanged = null
       }
     },
+    loadSkcLoggedInProviders: (force?: boolean) => mocks.loadSkcLoggedInProviders(force),
+    loadSkcAvailableModels: (force?: boolean) => mocks.loadSkcAvailableModels(force),
+    loadSkcLoginProviders: () => mocks.loadSkcLoginProviders(),
+    skcLogin: (provider: string) => mocks.skcLogin(provider),
+    skcLogout: (provider: string) => mocks.skcLogout(provider),
+    skcLoginInput: (text: string) => mocks.skcLoginInput(text),
+    skcLoginCancel: async () => {},
+    listenSkcLoginOutput: async (cb: (text: string) => void) => {
+      mocks.onLoginOutput = cb
+      return () => {
+        if (mocks.onLoginOutput === cb) mocks.onLoginOutput = null
+      }
+    },
+    listenSkcAuthChanged: async () => () => {},
   }
 })
 
@@ -76,6 +97,16 @@ beforeEach(() => {
   mocks.getSkcStatus.mockReset().mockImplementation(() => Promise.resolve(mocks.status))
   mocks.installSkc.mockReset()
   mocks.fetchLatestSkcVersion.mockReset().mockResolvedValue("0.9.6")
+  mocks.loadSkcLoggedInProviders.mockReset().mockResolvedValue(["anthropic"])
+  mocks.loadSkcAvailableModels.mockReset().mockResolvedValue([])
+  mocks.loadSkcLoginProviders.mockReset().mockResolvedValue([
+    { id: "anthropic", name: "Anthropic (Claude Pro/Max)" },
+    { id: "deepseek", name: "DeepSeek" },
+  ])
+  mocks.skcLogin.mockReset().mockResolvedValue(true)
+  mocks.skcLogout.mockReset().mockResolvedValue(true)
+  mocks.skcLoginInput.mockReset().mockResolvedValue(undefined)
+  mocks.onLoginOutput = null
 })
 
 afterEach(() => {
@@ -288,5 +319,60 @@ describe("SettingsWindow chat mode & skc one-click installer", () => {
     const alert = await screen.findByRole("alert")
     expect(alert.textContent).toContain("v0.9.5")
     expect(alert.textContent).toContain("v0.9.6")
+  })
+
+  it("lets users sign in and sign out of Coding mode (skc) providers from Settings -> Connection", async () => {
+    mocks.desktop = true
+    mocks.status = {
+      installed: true,
+      path: "/Users/test/.bun/bin/skc",
+      version: "0.9.6",
+      defaultCwd: "/Users/test",
+    }
+    window.history.replaceState(null, "", "/?section=connection")
+
+    let finishLogin: (restarted: boolean) => void = () => {}
+    mocks.skcLogin.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (finishLogin = resolve)),
+    )
+
+    render(
+      <SettingsWindow
+        settings={{ ...settings, uiLocale: "en", chatMode: "coding" }}
+        update={vi.fn()}
+        onLogout={vi.fn()}
+        themeMode="system"
+        setThemeMode={vi.fn()}
+      />,
+    )
+
+    // Connected provider appears in Settings -> Connection.
+    const skcSection = document.getElementById("settings-skc-providers")!
+    expect(await within(skcSection).findByText("Claude")).toBeTruthy()
+
+    // Open connect list and sign in to DeepSeek inline inside Settings.
+    fireEvent.click(within(skcSection).getByRole("button", { name: "Connect provider" }))
+    fireEvent.click(await within(skcSection).findByRole("button", { name: "DeepSeek" }))
+    await waitFor(() => expect(mocks.skcLogin).toHaveBeenCalledWith("deepseek"))
+
+    act(() => {
+      mocks.onLoginOutput?.("Paste your DeepSeek API key: ")
+    })
+    const keyInput = within(skcSection).getByLabelText("Paste your DeepSeek API key")
+    fireEvent.change(keyInput, { target: { value: "sk-settings-test" } })
+    fireEvent.click(within(skcSection).getByRole("button", { name: "Submit" }))
+    expect(mocks.skcLoginInput).toHaveBeenCalledWith("sk-settings-test")
+
+    mocks.loadSkcLoggedInProviders.mockResolvedValueOnce(["anthropic", "deepseek"])
+    await act(async () => {
+      finishLogin(true)
+    })
+    expect(await within(skcSection).findByText("DeepSeek")).toBeTruthy()
+
+    // Sign out of DeepSeek from Settings.
+    mocks.loadSkcLoggedInProviders.mockResolvedValueOnce(["anthropic"])
+    fireEvent.click(within(skcSection).getByRole("button", { name: "DeepSeek Sign out" }))
+    await waitFor(() => expect(mocks.skcLogout).toHaveBeenCalledWith("deepseek"))
+    await waitFor(() => expect(within(skcSection).queryByText("DeepSeek")).toBeNull())
   })
 })

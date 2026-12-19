@@ -11,6 +11,7 @@ import type { ChatImage } from "@/lib/chat-image"
 import { CHAT_RECENT_CWDS_MAX, type Settings } from "@/hooks/useSettings"
 import { useSkcStatus } from "@/hooks/useSkcStatus"
 import {
+  listenSkcAuthChanged,
   listenSkcEvents,
   pickFolder,
   skcCancel,
@@ -506,6 +507,23 @@ export function useCodingChat({ settings, updateSettings }: Args) {
     }
     setAttachEpoch((n) => n + 1)
   }, [])
+
+  // Re-attach the coding session when credentials change from Settings too.
+  useEffect(() => {
+    let active = true
+    let unlisten: (() => void) | undefined
+    void listenSkcAuthChanged((event) => {
+      if (!active || !event.restarted) return
+      void reconnectAfterLogin(true)
+    }).then((un) => {
+      if (!active) un()
+      else unlisten = un
+    })
+    return () => {
+      active = false
+      unlisten?.()
+    }
+  }, [reconnectAfterLogin])
 
   const recordRecentWorkspace = useCallback(
     (dir: string) => {

@@ -440,14 +440,20 @@ export async function skcListModels(): Promise<SkcModelItem[]> {
   return invoke<SkcModelItem[]>("skc_list_models")
 }
 
+export async function skcLoggedInProviders(): Promise<string[]> {
+  if (!isTauri()) return []
+  return invoke<string[]>("skc_logged_in_providers")
+}
+
 export async function skcLoginProviders(): Promise<SkcLoginProvider[]> {
   if (!isTauri()) return []
   return invoke<SkcLoginProvider[]>("skc_login_providers")
 }
 
 // `skc --list-models` takes seconds, so usable models and login providers are
-// fetched once per app session and shared; a provider login refreshes models.
+// fetched once per app session and shared; a provider login/logout refreshes them.
 let availableModelsRequest: Promise<SkcModelItem[]> | null = null
+let loggedInProvidersRequest: Promise<string[]> | null = null
 let loginProvidersRequest: Promise<SkcLoginProvider[]> | null = null
 
 export function loadSkcAvailableModels(force = false): Promise<SkcModelItem[]> {
@@ -459,6 +465,17 @@ export function loadSkcAvailableModels(force = false): Promise<SkcModelItem[]> {
     })
   }
   return availableModelsRequest
+}
+
+export function loadSkcLoggedInProviders(force = false): Promise<string[]> {
+  if (force || !loggedInProvidersRequest) {
+    const request = skcLoggedInProviders()
+    loggedInProvidersRequest = request
+    request.catch(() => {
+      if (loggedInProvidersRequest === request) loggedInProvidersRequest = null
+    })
+  }
+  return loggedInProvidersRequest
 }
 
 export function loadSkcLoginProviders(): Promise<SkcLoginProvider[]> {
@@ -474,6 +491,7 @@ export function loadSkcLoginProviders(): Promise<SkcLoginProvider[]> {
 
 export function resetSkcCatalogCache(): void {
   availableModelsRequest = null
+  loggedInProvidersRequest = null
   loginProvidersRequest = null
 }
 
@@ -486,6 +504,28 @@ export function resetSkcCatalogCache(): void {
 export async function skcLogin(provider: string): Promise<boolean> {
   if (!isTauri()) throw new Error("Provider sign-in requires the desktop app.")
   return invoke<boolean>("skc_login", { provider })
+}
+
+/**
+ * Signs out of `provider` in `skc` and tears down any live ACP bridge.
+ * Resolves to whether a live bridge was restarted.
+ */
+export async function skcLogout(provider: string): Promise<boolean> {
+  if (!isTauri()) throw new Error("Provider sign-out requires the desktop app.")
+  return invoke<boolean>("skc_logout", { provider })
+}
+
+export type SkcAuthChangedEvent = {
+  provider: string
+  restarted: boolean
+}
+
+export async function listenSkcAuthChanged(
+  onChanged: (event: SkcAuthChangedEvent) => void,
+): Promise<() => void> {
+  if (!isTauri()) return () => {}
+  const { listen } = await import("@tauri-apps/api/event")
+  return listen<SkcAuthChangedEvent>("skc:auth-changed", (e) => onChanged(e.payload))
 }
 
 export async function skcLoginInput(text: string): Promise<void> {
@@ -583,6 +623,81 @@ export async function listenSkcEvents(handlers: {
   return () => {
     for (const un of unlisteners) un()
   }
+}
+
+/** Order for well-known skc providers; the rest follow alphabetically. */
+export const SKC_PROVIDER_ORDER = [
+  "anthropic",
+  "openai-codex",
+  "openai",
+  "google",
+  "google-gemini-cli",
+  "google-antigravity",
+  "antigravity-acp",
+  "cursor",
+  "github-copilot",
+  "xai",
+  "grok-build",
+  "zai",
+  "deepseek",
+  "kimi-code",
+  "moonshot",
+  "openrouter",
+  "ollama",
+  "lm-studio",
+]
+
+export const SKC_PROVIDER_LABELS: Record<string, string> = {
+  anthropic: "Claude",
+  "openai-codex": "Codex",
+  openai: "OpenAI",
+  google: "Gemini",
+  "google-gemini-cli": "Gemini CLI",
+  "google-vertex": "Vertex AI",
+  "google-antigravity": "Antigravity",
+  "antigravity-acp": "Antigravity ACP",
+  cursor: "Cursor",
+  "github-copilot": "GitHub Copilot",
+  xai: "xAI",
+  "grok-build": "Grok Build",
+  zai: "Z.AI",
+  deepseek: "DeepSeek",
+  openrouter: "OpenRouter",
+  ollama: "Ollama",
+  "lm-studio": "LM Studio",
+}
+
+/** Login providers that power web search, not chat models. */
+export const SKC_SEARCH_ONLY_PROVIDERS = new Set(["kagi", "tavily", "parallel", "perplexity"])
+
+export function skcProviderOf(value: string): string {
+  const slash = value.indexOf("/")
+  return slash > 0 ? value.slice(0, slash) : value
+}
+
+export function skcModelIdOf(value: string): string {
+  const slash = value.indexOf("/")
+  return slash > 0 ? value.slice(slash + 1) : value
+}
+
+export function stripSkcProviderPrefix(name: string, provider: string): string {
+  const prefix = `${provider}/`
+  return name.startsWith(prefix) ? name.slice(prefix.length) : name
+}
+
+export function compareSkcProviders(a: string, b: string): number {
+  const ra = SKC_PROVIDER_ORDER.indexOf(a)
+  const rb = SKC_PROVIDER_ORDER.indexOf(b)
+  return (ra < 0 ? SKC_PROVIDER_ORDER.length : ra) - (rb < 0 ? SKC_PROVIDER_ORDER.length : rb) || a.localeCompare(b)
+}
+
+export function skcProviderLabel(id: string, loginNames?: ReadonlyMap<string, string>): string {
+  // "Anthropic (Claude Pro/Max)" → "Anthropic"
+  return SKC_PROVIDER_LABELS[id] ?? loginNames?.get(id)?.replace(/\s*\(.*\)$/, "") ?? id
+}
+
+export function skcErrorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
 }
 
 /** Short display label for a workspace directory path. */
