@@ -41,7 +41,6 @@ Switch providers in one window: **OpenRouter BYOK** (Bring Your Own Key, 360+ mo
 - 🎛️ **Coding model picker & in-picker sign-in** — switch providers on the left icon rail, search available models sorted newest-first, adjust reasoning effort in the same popover, and sign in to new providers (browser OAuth or API key) directly from the picker without opening a terminal
 - 🧵 **Conversations in parallel** — switch to another conversation or folder while a reply is still coming; the conversations button shows how many are running and which need an answer, failed or finished
 - 🔐 **Permissions in the app's name (macOS)** — commands the agent runs are children of the app, so macOS asks on behalf of SayKnow Kit instead of a terminal
-- ⏰ **Scheduled follow-ups** — ask for something like "check again tomorrow at 9", confirm the card, and the conversation continues at that time. Pause or delete schedules from the list; they run while the app is open. In Coding mode, a schedule you confirm runs with every tool in that folder and does not ask for permission again
 - ⚡ **One-click `skc` installer** — install or update Bun + `sayknow-cli` in one click from Settings → General (or Coding Mode's setup card) and share your local `~/.skc` credentials, models, skills, and MCP servers
 - 📎 **Files & images** — drag files or images onto the chat input (or paste them, or pick them with the clip button) to send them in both modes; Coding mode passes images, small text files as resources and larger files or folders as real paths
 
