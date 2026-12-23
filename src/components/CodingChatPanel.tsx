@@ -100,7 +100,6 @@ import { IconSwap } from "./motion"
 import { carry, takeCarried, useBeforeReload, useReloadHold } from "@/lib/idle-reload"
 import { useStickToBottom } from "@/hooks/useStickToBottom"
 import { JumpToLatest } from "@/components/JumpToLatest"
-import { ReplyBody } from "@/components/ReplyBody"
 
 type Props = {
   settings: Settings
@@ -499,91 +498,86 @@ export function CodingChatPanel({
       />
 
       {/* Top bar: conversations, new session, workspace selector (coding-only), delete */}
-      <div className="chat-header">
-        <div className="chat-header-drag" data-tauri-drag-region />
-        <div className="chat-header-group min-w-0">
-          <ConversationsMenu
-            trigger={
-              <ToolbarButton
-                label={conversationsLabel}
-                className={cn("relative", runningElsewhere > 0 && "w-auto gap-1 px-1.5")}
-              >
-                <MessagesSquare className="size-4" strokeWidth={1.75} />
-                {runningElsewhere > 0 && (
-                  <span aria-hidden="true" className="inline-flex items-center gap-0.5 text-[11px] tabular-nums">
-                    <Loader2 className="size-3 animate-spin text-primary-text motion-reduce:animate-none" />
-                    {runningElsewhere}
-                  </span>
-                )}
-                {elsewhere && (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "absolute left-[18px] top-1 size-1.5 rounded-full",
-                      elsewhere === "waiting" ? "bg-amber-500" : elsewhere === "failed" ? "bg-destructive" : "bg-primary",
-                    )}
-                  />
-                )}
-              </ToolbarButton>
-            }
-            uiLocale={settings.uiLocale}
-            list={list}
-            currentId={current?.id ?? null}
-            activity={activity}
-            onSwitch={switchTo}
-            onNew={newConversation}
-            onDelete={(id) => setPendingDeleteId(id)}
-          />
-          <ToolbarButton label={t("chat.new")} onClick={newConversation}>
-            <Plus className="size-4" strokeWidth={1.75} />
-          </ToolbarButton>
+      <div className="flex items-center gap-0.5 px-2 pb-1 pt-1.5" data-tauri-drag-region>
+        <ConversationsMenu
+          trigger={
+            <ToolbarButton
+              label={conversationsLabel}
+              className={cn("relative", runningElsewhere > 0 && "w-auto gap-1 px-1.5")}
+            >
+              <MessagesSquare className="size-4" strokeWidth={1.75} />
+              {runningElsewhere > 0 && (
+                <span aria-hidden="true" className="inline-flex items-center gap-0.5 text-[11px] tabular-nums">
+                  <Loader2 className="size-3 animate-spin text-primary-text motion-reduce:animate-none" />
+                  {runningElsewhere}
+                </span>
+              )}
+              {elsewhere && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute left-[18px] top-1 size-1.5 rounded-full",
+                    elsewhere === "waiting" ? "bg-amber-500" : elsewhere === "failed" ? "bg-destructive" : "bg-primary",
+                  )}
+                />
+              )}
+            </ToolbarButton>
+          }
+          uiLocale={settings.uiLocale}
+          list={list}
+          currentId={current?.id ?? null}
+          activity={activity}
+          onSwitch={switchTo}
+          onNew={newConversation}
+          onDelete={(id) => setPendingDeleteId(id)}
+        />
+        <ToolbarButton label={t("chat.new")} onClick={newConversation}>
+          <Plus className="size-4" strokeWidth={1.75} />
+        </ToolbarButton>
 
-          <span aria-hidden className="mx-1 h-3.5 w-px shrink-0 bg-border" />
+        <span aria-hidden className="mx-1 h-3.5 w-px shrink-0 bg-border" />
 
-          <WorkspaceMenu
-            cwd={cwd}
-            recentCwds={recentCwds}
-            activity={workspaceActivity}
-            disabled={engineState !== "ready"}
-            connecting={connecting}
-            t={t}
-            onPick={pickWorkspace}
-            onSelect={selectWorkspace}
-          />
-        </div>
+        <WorkspaceMenu
+          cwd={cwd}
+          recentCwds={recentCwds}
+          activity={workspaceActivity}
+          disabled={engineState !== "ready"}
+          connecting={connecting}
+          t={t}
+          onPick={pickWorkspace}
+          onSelect={selectWorkspace}
+        />
 
         <output className="sr-only">{activityLabel}</output>
-        <div className="min-w-0 flex-1" />
+        <div className="min-w-0 flex-1 self-stretch" data-tauri-drag-region />
 
-        <div className="chat-header-group shrink-0">
-          <ChatSchedules
-            uiLocale={settings.uiLocale}
-            proposal={schedule.proposal}
-            onDismiss={schedule.dismiss}
-            target={schedule.target}
-            onPropose={schedule.proposeFromForm}
-            proposalSlot={scheduleSlot}
-            proposalInline={schedule.proposalSource === "agent"}
-            traceKey={messages.filter((m) => m.role === "user").length}
-            preparing={schedule.preparing}
-            stepsSlot={stepsSlot}
-            replying={sending}
-            canSchedule={canSchedule}
-          />
-          <ToolbarButton
-            label={t("chat.confirmDelete")}
-            onClick={handleDeleteCurrent}
-            disabled={!current || messages.length === 0}
-          >
-            <Trash2 className="size-4" strokeWidth={1.75} />
-          </ToolbarButton>
-        </div>
+        <ChatSchedules
+          uiLocale={settings.uiLocale}
+          proposal={schedule.proposal}
+          onDismiss={schedule.dismiss}
+          target={schedule.target}
+          onPropose={schedule.proposeFromForm}
+          proposalSlot={scheduleSlot}
+          proposalInline={schedule.proposalSource === "agent"}
+          traceKey={messages.filter((m) => m.role === "user").length}
+          preparing={schedule.preparing}
+          stepsSlot={stepsSlot}
+          replying={sending}
+          canSchedule={canSchedule}
+        />
+        <ToolbarButton
+          label={t("chat.confirmDelete")}
+          onClick={handleDeleteCurrent}
+          disabled={!current || messages.length === 0}
+        >
+          <Trash2 className="size-4" strokeWidth={1.75} />
+        </ToolbarButton>
       </div>
 
       {/* Main conversation surface */}
       <div
         ref={scrollRef}
-        className="chat-scroller flex-1 overflow-y-auto px-3 pb-3"
+        className="chat-scroller flex-1 overflow-y-auto px-3 py-3"
       >
         {engineState === "checking" ? (
           <div className="flex flex-col items-center justify-center px-4 pt-[18%] text-center">
@@ -847,14 +841,14 @@ export function CodingChatPanel({
                           </div>
                         )}
                         {m.content && (
-                          <ReplyBody content={m.content}>
+                          <div className="w-full min-w-0 px-1 pt-0.5">
                             <ChatMarkdown
                               content={m.content}
                               cwd={cwd}
                               copyLabel={t("copy")}
                               copiedLabel={t("copied")}
                             />
-                          </ReplyBody>
+                          </div>
                         )}
                       </div>
                       {actions}
@@ -898,14 +892,14 @@ export function CodingChatPanel({
 
                 <div ref={setStepsSlot} className="contents" />
                 {streamingText && (
-                  <ReplyBody content={streamingText}>
+                  <div className="w-full min-w-0 px-1 pt-0.5">
                     <ChatMarkdown
                       content={streamingText}
                       cwd={cwd}
                       copyLabel={t("copy")}
                       copiedLabel={t("copied")}
                     />
-                  </ReplyBody>
+                  </div>
                 )}
                 {question && (
                   <div role="status" className="w-full space-y-1 px-1 pt-1 text-[13px] leading-relaxed">

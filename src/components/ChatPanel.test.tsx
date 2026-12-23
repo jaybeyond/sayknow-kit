@@ -1150,18 +1150,17 @@ describe("ChatPanel (unified standard & coding mode)", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(finalRaw))
   })
 
-  it("floats a draggable title over standard chat and puts a long reply on a sheet", async () => {
+  it("keeps the standard chat title draggable and a long reply off any sheet", async () => {
     mocks.standardChat.mockResolvedValueOnce({ content: "Long answer. ".repeat(40), model: "openai/gpt-4o-mini" })
     const { container } = render(<ChatPanel settings={{ ...baseSettings, chatMode: "standard" }} update={vi.fn()} />)
     const input = screen.getByPlaceholderText("Ask anything...")
     fireEvent.change(input, { target: { value: "explain it" } })
     fireEvent.keyDown(input, { key: "Enter" })
 
-    await waitFor(() =>
-      expect(container.querySelector(".chat-scroller .glass-sheet")?.textContent).toContain("Long answer."),
-    )
+    const reply = await screen.findByText(/^Long answer/)
+    expect(reply.closest(".glass-sheet")).toBeNull()
     // Tauri only drags from the element under the pointer, so the text must not catch it.
-    const title = within(container.querySelector<HTMLElement>(".chat-header")!).getByText("explain it")
+    const title = within(container.querySelector<HTMLElement>("div[data-tauri-drag-region]")!).getByText("explain it")
     expect(title.className).toContain("pointer-events-none")
     expect(title.parentElement?.hasAttribute("data-tauri-drag-region")).toBe(true)
     expect(screen.getByTitle("Jump to latest").hasAttribute("inert")).toBe(true)

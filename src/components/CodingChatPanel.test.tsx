@@ -74,30 +74,10 @@ it("hands the keyboard to the composer when jumping to the latest", () => {
   expect(document.activeElement?.tagName).toBe("TEXTAREA")
 })
 
-describe("replies", () => {
-  it("gives a short reply of many lines a sheet too", () => {
-    const { container } = show({}, "1\n2\n3\n4\n5\n6\n7")
-    expect(container.querySelector(".chat-scroller .glass-sheet")).not.toBeNull()
-  })
-
-  it("moves a streaming reply onto a sheet without rebuilding it", () => {
-    const view = show({}, "Done.")
-    const stream = (streamingText: string) => {
-      chat.current = { ...chat.current, sending: true, streamingText }
-      view.rerender(<CodingChatPanel settings={{ ...base }} update={() => {}} />)
-      return screen.getByText(/^Streaming/)
-    }
-    const text = stream("Streaming now.")
-    expect(text.closest(".glass-sheet")).toBeNull()
-    expect(stream("Streaming now. ".repeat(30))).toBe(text)
-    expect(text.closest(".glass-sheet")).not.toBeNull()
-  })
-
-  it("puts only a long reply on a sheet", () => {
-    const short = show({}, "Done.")
-    expect(short.container.querySelector(".chat-scroller .glass-sheet")).toBeNull()
-    cleanup()
-    const long = show({}, "Long answer. ".repeat(40))
-    expect(long.container.querySelector(".chat-scroller .glass-sheet")?.textContent).toContain("Long answer.")
-  })
+it("shows replies as plain text, long or streaming, never on a sheet", () => {
+  const view = show({}, "Long answer. ".repeat(40))
+  expect(screen.getByText(/^Long answer/).closest(".glass-sheet")).toBeNull()
+  chat.current = { ...chat.current, sending: true, streamingText: "Streaming now. ".repeat(30) }
+  view.rerender(<CodingChatPanel settings={{ ...base }} update={() => {}} />)
+  expect(screen.getByText(/^Streaming/).closest(".glass-sheet")).toBeNull()
 })
