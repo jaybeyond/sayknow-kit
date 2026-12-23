@@ -71,7 +71,6 @@ import { IconSwap, Shimmer } from "./motion"
 import { carry, takeCarried, useBeforeReload, useReloadHold } from "@/lib/idle-reload"
 import { useStickToBottom } from "@/hooks/useStickToBottom"
 import { JumpToLatest } from "@/components/JumpToLatest"
-import { ReplyBody } from "@/components/ReplyBody"
 
 type Props = {
   settings: Settings
@@ -388,64 +387,54 @@ function StandardChatPanel({
     <div className="relative flex h-full flex-col" {...dropProps}>
       <FileDropOverlay active={dragOver} hint={t("chat.attach.dropHint")} />
       <ImageLightbox image={preview} closeLabel={t("chat.image.closePreview")} onClose={() => setPreview(null)} />
-      {/* Floats over the conversation, which fades out behind it. */}
-      <div className="chat-header">
-        <div className="chat-header-drag" data-tauri-drag-region />
-        <div className="chat-header-group shrink-0">
-          <ConversationsMenu
-            trigger={
-              <ToolbarButton label={t("chat.conversations")}>
-                <MessagesSquare className="size-4" strokeWidth={1.75} />
-              </ToolbarButton>
-            }
-            uiLocale={settings.uiLocale}
-            list={list}
-            currentId={current?.id ?? null}
-            onSwitch={switchTo}
-            onNew={newConversation}
-            onDelete={(id) => setPendingDeleteId(id)}
-          />
-          <ToolbarButton label={t("chat.new")} onClick={newConversation}>
-            <Plus className="size-4" strokeWidth={1.75} />
-          </ToolbarButton>
+      <div className="flex items-center gap-0.5 px-2 pb-1 pt-1.5" data-tauri-drag-region>
+        <ConversationsMenu
+          trigger={
+            <ToolbarButton label={t("chat.conversations")}>
+              <MessagesSquare className="size-4" strokeWidth={1.75} />
+            </ToolbarButton>
+          }
+          uiLocale={settings.uiLocale}
+          list={list}
+          currentId={current?.id ?? null}
+          onSwitch={switchTo}
+          onNew={newConversation}
+          onDelete={(id) => setPendingDeleteId(id)}
+        />
+        <ToolbarButton label={t("chat.new")} onClick={newConversation}>
+          <Plus className="size-4" strokeWidth={1.75} />
+        </ToolbarButton>
+        <div className="flex min-w-0 flex-1 items-center justify-center self-stretch px-2.5 text-[12px] text-muted-foreground" data-tauri-drag-region>
+          {current && <span className="pointer-events-none truncate">{conversationTitle(current, t)}</span>}
         </div>
-        <div className="flex min-w-0 flex-1 justify-center">
-          {current && (
-            <div data-tauri-drag-region className="chat-header-group min-w-0 px-2.5 text-[12px] text-muted-foreground">
-              <span className="pointer-events-none truncate">{conversationTitle(current, t)}</span>
-            </div>
-          )}
-        </div>
-        <div className="chat-header-group shrink-0">
-          <ChatSchedules
-            uiLocale={settings.uiLocale}
-            proposal={schedule.proposal}
-            onDismiss={schedule.dismiss}
-            target={schedule.target}
-            onPropose={schedule.proposeFromForm}
-            proposalSlot={scheduleSlot}
-            proposalInline={schedule.proposalSource === "agent"}
-            traceKey={messages.filter((m) => m.role === "user").length}
-            preparing={schedule.preparing}
-            stepsSlot={stepsSlot}
-            replying={sending}
-            canSchedule={SCHEDULE_ENABLED.chat}
-          />
-          <ToolbarButton
-            label={t("chat.confirmDelete")}
-            onClick={handleDeleteCurrent}
-            disabled={!current || messages.length === 0}
-          >
-            <Trash2 className="size-4" strokeWidth={1.75} />
-          </ToolbarButton>
-        </div>
+        <ChatSchedules
+          uiLocale={settings.uiLocale}
+          proposal={schedule.proposal}
+          onDismiss={schedule.dismiss}
+          target={schedule.target}
+          onPropose={schedule.proposeFromForm}
+          proposalSlot={scheduleSlot}
+          proposalInline={schedule.proposalSource === "agent"}
+          traceKey={messages.filter((m) => m.role === "user").length}
+          preparing={schedule.preparing}
+          stepsSlot={stepsSlot}
+          replying={sending}
+          canSchedule={SCHEDULE_ENABLED.chat}
+        />
+        <ToolbarButton
+          label={t("chat.confirmDelete")}
+          onClick={handleDeleteCurrent}
+          disabled={!current || messages.length === 0}
+        >
+          <Trash2 className="size-4" strokeWidth={1.75} />
+        </ToolbarButton>
       </div>
 
       {/* Messages. The edges fade instead of meeting a rule, so the toolbar
           and composer float over the conversation rather than boxing it. */}
       <div
         ref={scrollRef}
-        className="chat-scroller flex-1 overflow-y-auto px-3 pb-3"
+        className="chat-scroller flex-1 overflow-y-auto px-3 py-3"
       >
         {messages.length === 0 ? (
           !providerConnected ? (
@@ -626,13 +615,13 @@ function StandardChatPanel({
                           </div>
                         )}
                         {m.content && (
-                          <ReplyBody content={m.content}>
+                          <div className="w-full min-w-0 px-1 pt-0.5">
                             <ChatMarkdown
                               content={m.content}
                               copyLabel={t("copy")}
                               copiedLabel={t("copied")}
                             />
-                          </ReplyBody>
+                          </div>
                         )}
                       </div>
                       {actions}
@@ -656,13 +645,13 @@ function StandardChatPanel({
                   // The answer is already arriving, so show it instead of a
                   // spinner; the finished turn replaces this with the stored
                   // message.
-                  <ReplyBody content={streamingText}>
+                  <div className="w-full min-w-0 px-1 pt-0.5">
                     <ChatMarkdown
                       content={streamingText}
                       copyLabel={t("copy")}
                       copiedLabel={t("copied")}
                     />
-                  </ReplyBody>
+                  </div>
                 ) : (
                   activeTools.length === 0 && (
                     <div className="inline-flex items-center px-1 pt-0.5 text-[13px] text-muted-foreground">

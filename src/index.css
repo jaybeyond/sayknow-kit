@@ -207,46 +207,10 @@
   border: 1px solid var(--glass-rim);
   box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shade);
 }
-/* The chat header floats: the conversation scrolls on behind it and fades out
-   there, so no row of the window is spent on the bar. Only the button groups
-   have a surface; a mask does the fading because a live backdrop blur would
-   repaint with every streamed token. */
-@utility chat-header {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  /* Between the groups, clicks and selection reach the text showing behind. */
-  pointer-events: none;
-}
-/* Drags the window from the strip where the conversation has already faded out. */
-@utility chat-header-drag {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: -1;
-  height: 28px;
-  pointer-events: auto;
-}
-@utility chat-header-group {
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 32px;
-  padding-inline: 2px;
-  border-radius: 10px;
-  border: 1px solid var(--glass-rim);
-  background-color: var(--glass-float-plain);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shade);
-}
 @utility chat-scroller {
-  padding-top: 50px;
-  /* Clear of the header above and the jump button below. */
-  scroll-padding-block: 50px 34px;
-  mask-image: linear-gradient(to bottom, transparent 28px, black 50px, black calc(100% - 12px), transparent);
+  /* Clear of the faded top edge and the jump button below. */
+  scroll-padding-block: 12px 34px;
+  mask-image: linear-gradient(to bottom, transparent, black 12px, black calc(100% - 12px), transparent);
 }
 /* Apple's inset-grouped list: one sheet, rows inside it transparent and parted
    by hairlines inset to the text column. Rows never get their own sheet: a
