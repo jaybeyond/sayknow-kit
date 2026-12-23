@@ -2,6 +2,7 @@ import { useRef, type Ref } from "react"
 import { Search, X } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { dissolveClear } from "@/lib/dissolve-clear"
+import { cn } from "@/lib/utils"
 
 /** A compact search box with a clear button that dissolves the query away. */
 export function SearchField({
@@ -10,12 +11,14 @@ export function SearchField({
   placeholder,
   clearLabel,
   ref,
+  inputClassName,
 }: {
   value: string
   onChange: (next: string) => void
   placeholder: string
   clearLabel: string
   ref?: Ref<HTMLInputElement>
+  inputClassName?: string
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const setRef = (el: HTMLInputElement | null) => {
@@ -31,7 +34,7 @@ export function SearchField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="pl-8 pr-8"
+        className={cn("pl-8 pr-8", inputClassName)}
       />
       {value && (
         <button

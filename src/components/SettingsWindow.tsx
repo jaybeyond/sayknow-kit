@@ -4,6 +4,7 @@ import { useSlidingPill } from "@/hooks/useSlidingPill"
 import {
   Activity,
   BookText,
+  Bot,
   Check,
   Copy,
   Download,
@@ -17,12 +18,14 @@ import {
   EyeOff,
   Info,
   Keyboard,
+  KeyRound,
   LogOut,
   Plug,
   Plus,
   Power,
   Settings as SettingsIcon,
   ScrollText,
+  UserCheck,
   X,
 } from "lucide-react"
 import { invoke } from "@tauri-apps/api/core"
@@ -52,6 +55,8 @@ import {
   GLASS_TONES,
   POPOVER_OPACITY_MAX,
   POPOVER_OPACITY_MIN,
+  POPOVER_SIZES,
+  SURFACE_OPACITY,
   SURFACE_STYLES,
   popoverOpacity,
   type ChatMode,
@@ -137,6 +142,9 @@ export function SettingsWindow({
 }: Props) {
   const { t } = useT(settings.uiLocale)
   const [section, setSection] = useState<Section>(initialSection)
+  const [providerTab, setProviderTab] = useState<ProviderTab>(() =>
+    isOAuthProvider(settings.provider) ? "account" : "api",
+  )
   const navRef = useRef<HTMLElement>(null)
   const navPillRef = useRef<HTMLSpanElement>(null)
   useSlidingPill(navRef, navPillRef, section)
@@ -235,12 +243,8 @@ export function SettingsWindow({
                 themeMode={themeMode}
                 setThemeMode={setThemeMode}
                 onOpenCodingProviders={() => {
+                  setProviderTab("bot")
                   setSection("connection")
-                  window.requestAnimationFrame(() => {
-                    document
-                      .getElementById("settings-skc-providers")
-                      ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
-                  })
                 }}
               />
             )}
@@ -260,6 +264,8 @@ export function SettingsWindow({
                 credentialError={credentialError}
                 refreshOAuth={refreshOAuth}
                 onOpenGeneral={() => setSection("general")}
+                tab={providerTab}
+                onTab={setProviderTab}
               />
             )}
             {section === "glossary" && (
@@ -372,6 +378,7 @@ function GeneralSection({
   const chatModeRef = useRef<HTMLDivElement>(null)
   const chatModePillRef = useRef<HTMLSpanElement>(null)
   useSlidingPill(chatModeRef, chatModePillRef, settings.chatMode)
+  const size = `${settings.popoverWidth}x${settings.popoverHeight}`
   return (
     <div className="space-y-5">
       <SectionHeader title={t("settings.section.general")} />
@@ -524,7 +531,9 @@ function GeneralSection({
           <Select
             value={settings.surfaceStyle}
             onValueChange={(v) => {
-              update({ surfaceStyle: v as SurfaceStyle })
+              const surfaceStyle = v as SurfaceStyle
+              const popoverOpacity = SURFACE_OPACITY[surfaceStyle]
+              update({ surfaceStyle, ...(popoverOpacity !== undefined && { popoverOpacity }) })
               // The macOS look is the system's own panel, so it starts in the
               // system's appearance; the theme row still overrides it after.
               if (v === "native") setThemeMode("system")
@@ -543,7 +552,7 @@ function GeneralSection({
           </Select>
         </Row>
 
-        {settings.surfaceStyle === "glass" && (
+        {settings.surfaceStyle !== "native" && (
           <Row label={t("settings.tone")} description={t("settings.tone.body")}>
             <ToneSwatches settings={settings} update={update} t={t} />
           </Row>
@@ -567,6 +576,30 @@ function GeneralSection({
             </div>
           </Row>
         )}
+
+        <Row label={t("settings.size")} description={t("settings.size.body")}>
+          <Select
+            value={size}
+            onValueChange={(v) => {
+              const [popoverWidth, popoverHeight] = v.split("x").map(Number)
+              update({ popoverWidth, popoverHeight, windowMode: "normal" })
+            }}
+          >
+            <SelectTrigger className="w-[180px]" aria-label={t("settings.size")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(POPOVER_SIZES).map(([id, [w, h]]) => (
+                <SelectItem key={id} value={`${w}x${h}`}>
+                  {t(`settings.size.${id}`)}
+                </SelectItem>
+              ))}
+              {!Object.values(POPOVER_SIZES).some(([w, h]) => size === `${w}x${h}`) && (
+                <SelectItem value={size}>{size.replace("x", " × ")}</SelectItem>
+              )}
+            </SelectContent>
+          </Select>
+        </Row>
       </Group>
 
       <Group>
@@ -877,6 +910,14 @@ function MonitorSection({
 }
 
 /* ─────────── Section: Connection ─────────── */
+type ProviderTab = "api" | "account" | "bot"
+
+const PROVIDER_TABS = [
+  { id: "api", icon: KeyRound, label: "settings.providerTab.api" },
+  { id: "account", icon: UserCheck, label: "settings.providerTab.account" },
+  { id: "bot", icon: Bot, label: "settings.providerTab.bot" },
+] as const satisfies readonly { id: ProviderTab; icon: unknown; label: string }[]
+
 function ConnectionSection({
   settings,
   update,
@@ -886,7 +927,11 @@ function ConnectionSection({
   credentialError,
   refreshOAuth,
   onOpenGeneral,
+  tab,
+  onTab,
 }: {
+  tab: ProviderTab
+  onTab: (tab: ProviderTab) => void
   settings: Settings
   update: (p: Partial<Settings>) => void
   onLogout: () => void
@@ -898,6 +943,11 @@ function ConnectionSection({
 }) {
   const { t } = useT(settings.uiLocale)
   const { status: skcStatus } = useSkcStatus({ checkUpdates: false })
+  const tabTrackRef = useRef<HTMLDivElement>(null)
+  const tabPillRef = useRef<HTMLSpanElement>(null)
+  useSlidingPill(tabTrackRef, tabPillRef, tab)
+  // API keys and account sign-ins are one choice: the app uses exactly one.
+  const inUse: ProviderTab = isOAuthProvider(settings.provider) ? "account" : "api"
   return (
     <div className="space-y-5">
       <SectionHeader title={t("settings.section.connection")} />
@@ -913,95 +963,142 @@ function ConnectionSection({
         </div>
       )}
 
-      <ProviderPicker
-        provider={settings.provider}
-        baseURL={settings.baseURL}
-        apiKey={settings.apiKey}
-        uiLocale={settings.uiLocale}
-        onChange={(next) => update(next)}
-        // Signing in or out changes whether the app is connected, and that is
-        // derived in useSettings from the Keychain — nudge it to re-read.
-        onAuthChanged={refreshOAuth}
-      />
-
-      {!isOAuthProvider(settings.provider) && (
-        <Group>
-          <ApiKeyRow
-            provider={settings.provider}
-            apiKey={settings.apiKey}
-            onChange={(v) => update({ apiKey: v })}
-            uiLocale={settings.uiLocale}
-          />
-        </Group>
-      )}
-
-      <Group>
-        <DeeplRow settings={settings} update={update} />
-      </Group>
-
-      <Group>
-        <Row label={t("settings.model")}>
-          <div className="w-[260px]">
-            <ModelPicker
-              clearLabel={t("search.clear")}
-              value={settings.model}
-              onChange={(id) => update({ model: id })}
-              models={models}
-              loading={modelsLoading}
-            />
-            <p className="mt-1 truncate px-0.5 text-[11px] tabular-nums text-muted-foreground">
-              {models.length > 0
-                ? `${models.length} ${t("settings.model.count")} · ${t(
-                    `provider.preset.${settings.provider}`,
-                  )}`
-                : t("settings.model.loading")}
-            </p>
-          </div>
-        </Row>
-
-        <Row label={t("settings.fallback")} description={t("settings.fallback.body")}>
-          <div className="flex w-[260px] items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <ModelPicker
-                clearLabel={t("search.clear")}
-                value={settings.fallbackModel}
-                onChange={(id) => update({ fallbackModel: id })}
-                models={models}
-                loading={modelsLoading}
-                placeholder={t("settings.fallback.empty")}
-              />
-            </div>
-            {settings.fallbackModel && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => update({ fallbackModel: "" })}
-                className="h-7 px-2 text-[12px]"
+      <div className="space-y-2">
+        <div
+          ref={tabTrackRef}
+          role="tablist"
+          aria-label={t("provider.label")}
+          className="relative grid h-8 grid-cols-3 gap-0.5 rounded-full bg-foreground/[0.06] p-0.5 dark:bg-white/[0.06]"
+        >
+          <span ref={tabPillRef} aria-hidden className="t-pill glass-raised rounded-full" />
+          {PROVIDER_TABS.map(({ id, icon: Icon, label }) => {
+            const active = tab === id
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-pill-active={active}
+                onClick={() => onTab(id)}
+                className={cn(
+                  "relative z-[1] inline-flex h-7 min-w-0 items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-medium whitespace-nowrap transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100",
+                  active ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
+                )}
               >
-                {t("settings.fallback.clear")}
-              </Button>
-            )}
-          </div>
-        </Row>
-      </Group>
+                <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="truncate">{t(label)}</span>
+                {id === inUse && (
+                  <span
+                    className="size-1.5 shrink-0 rounded-full bg-emerald-500"
+                    title={t("settings.providerTab.inUse")}
+                  >
+                    <span className="sr-only">{t("settings.providerTab.inUse")}</span>
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+        <p className="px-3 text-[11.5px] leading-snug break-keep text-muted-foreground">
+          {t(`settings.providerTab.${tab}.body`)}
+        </p>
+      </div>
 
-      <SkcCodingProvidersSection
-        installed={skcStatus?.installed === true}
-        checking={skcStatus === null}
-        desktop={isTauri()}
-        onOpenInstall={onOpenGeneral}
-        t={t}
-      />
+      {tab === "bot" ? (
+        <SkcCodingProvidersSection
+          installed={skcStatus?.installed === true}
+          checking={skcStatus === null}
+          desktop={isTauri()}
+          onOpenInstall={onOpenGeneral}
+          t={t}
+        />
+      ) : (
+        <>
+          <ProviderPicker
+            section={tab === "account" ? "oauth" : "endpoint"}
+            provider={settings.provider}
+            baseURL={settings.baseURL}
+            apiKey={settings.apiKey}
+            uiLocale={settings.uiLocale}
+            onChange={(next) => update(next)}
+            // Signing in or out changes whether the app is connected, and that is
+            // derived in useSettings from the Keychain — nudge it to re-read.
+            onAuthChanged={refreshOAuth}
+          />
 
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-8 px-3 text-[13px] text-destructive active:scale-[0.97] [@media(hover:hover)]:hover:bg-destructive/10 [@media(hover:hover)]:hover:text-destructive"
-        onClick={onLogout}
-      >
-        <LogOut className="size-4" />
-        {t("settings.logout")}
-      </Button>
+          {tab === "api" && !isOAuthProvider(settings.provider) && (
+            <Group>
+              <ApiKeyRow
+                provider={settings.provider}
+                apiKey={settings.apiKey}
+                onChange={(v) => update({ apiKey: v })}
+                uiLocale={settings.uiLocale}
+              />
+            </Group>
+          )}
+
+          <Group>
+            <Row label={t("settings.model")}>
+              <div className="w-[260px]">
+                <ModelPicker
+                  clearLabel={t("search.clear")}
+                  value={settings.model}
+                  onChange={(id) => update({ model: id })}
+                  models={models}
+                  loading={modelsLoading}
+                />
+                <p className="mt-1 truncate px-0.5 text-[11px] tabular-nums text-muted-foreground">
+                  {models.length > 0
+                    ? `${models.length} ${t("settings.model.count")} · ${t(
+                        `provider.preset.${settings.provider}`,
+                      )}`
+                    : t("settings.model.loading")}
+                </p>
+              </div>
+            </Row>
+
+            <Row label={t("settings.fallback")} description={t("settings.fallback.body")}>
+              <div className="flex w-[260px] items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <ModelPicker
+                    clearLabel={t("search.clear")}
+                    value={settings.fallbackModel}
+                    onChange={(id) => update({ fallbackModel: id })}
+                    models={models}
+                    loading={modelsLoading}
+                    placeholder={t("settings.fallback.empty")}
+                  />
+                </div>
+                {settings.fallbackModel && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => update({ fallbackModel: "" })}
+                    className="h-7 px-2 text-[12px]"
+                  >
+                    {t("settings.fallback.clear")}
+                  </Button>
+                )}
+              </div>
+            </Row>
+          </Group>
+
+          <Group>
+            <DeeplRow settings={settings} update={update} />
+          </Group>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 px-3 text-[13px] text-destructive active:scale-[0.97] [@media(hover:hover)]:hover:bg-destructive/10 [@media(hover:hover)]:hover:text-destructive"
+            onClick={onLogout}
+          >
+            <LogOut className="size-4" />
+            {t("settings.logout")}
+          </Button>
+        </>
+      )}
     </div>
   )
 }

@@ -140,6 +140,20 @@ describe("always-visible cleanup workspace", () => {
     expect(within(card).getByText(new RegExp(t("tools.mole.cleanedAll"))).closest("summary")).not.toBeNull()
     expect(card.compareDocumentPosition(screen.getByText(t("tools.mole.expected"))) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
+  it("turns the clean button into what came back for a moment, then gives it back", () => {
+    vi.useFakeTimers()
+    mocks.state.sessions.cache = { ...mocks.state.sessions.cache, updatedAt: 1000 }
+    render(<MolePanel active t={t} />)
+    openPage(t("tools.mole.session.cache"))
+    expect(screen.getByRole("button", { name: t("tools.mole.cleanNow") })).toBeTruthy()
+    act(() => publish({ busy: "cache" }))
+    expect(screen.getByRole("button", { name: t("tools.mole.running") })).toBeTruthy()
+    act(() => publish({ busy: null, sessions: { ...mocks.state.sessions, cache: { ...mocks.state.sessions.cache, lastRunAt: 5000, result: { mode: "clean", bytes: 2000, items: 1, partial: false } } } }))
+    const freed = t("tools.mole.freed").replace("{size}", "")
+    expect(screen.getByRole("button", { name: new RegExp(freed.trim()) })).toBeTruthy()
+    act(() => { vi.advanceTimersByTime(1800) })
+    expect(screen.getByRole("button", { name: t("tools.mole.cleanNow") })).toBeTruthy()
+  })
   it("says plainly when a clean deleted nothing", () => {
     mocks.state.sessions.cache = { ...mocks.state.sessions.cache, lastRunAt: 2000, result: { mode: "clean", bytes: 0, items: null, partial: false } }
     render(<MolePanel active t={t} />)

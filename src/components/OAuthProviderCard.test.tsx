@@ -6,7 +6,7 @@ const calls = vi.hoisted(() => ({ order: [] as string[] }))
 
 vi.mock("@/lib/oauth/registry", () => ({
   OAUTH_PROVIDERS: { "google-gemini-cli": { name: "Gemini" }, xai: { name: "Grok" } },
-  ensureAccessToken: async () => ({ status: "signed-out" }),
+  ensureAccessToken: vi.fn(async () => ({ status: "signed-out" })),
   signIn: vi.fn(async () => {
     calls.order.push("signIn")
     return { email: "a@b.c" }
@@ -19,6 +19,7 @@ vi.mock("@/lib/oauth/google-gemini-cli", () => ({
 vi.mock("@/lib/oauth/models", () => ({ OAUTH_MODELS: { "google-gemini-cli": ["m"], xai: ["m"] } }))
 
 import { OAuthProviderCard } from "./OAuthProviderCard"
+import { ensureAccessToken } from "@/lib/oauth/registry"
 
 afterEach(() => {
   cleanup()
@@ -69,5 +70,22 @@ describe("selected provider", () => {
     const row = screen.getByRole("button", { name: "Grok" })
     expect(row.getAttribute("aria-pressed")).toBe("false")
     expect(row.querySelector("svg")).toBeNull()
+  })
+
+  it("a signed-in account is not in use until it is picked", async () => {
+    vi.mocked(ensureAccessToken).mockResolvedValueOnce({
+      status: "ready",
+      credentials: { email: "a@b.c" },
+    } as never)
+    const onSelect = vi.fn()
+    render(
+      <OAuthProviderCard provider="xai" active={false} uiLocale="en" onSelect={onSelect} onAuthChanged={() => {}} />,
+    )
+    await screen.findByRole("button", { name: /Sign out/ })
+    const row = screen.getByRole("button", { name: "Grok" })
+    expect(row.getAttribute("aria-pressed")).toBe("false")
+    expect((row as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(row)
+    expect(onSelect).toHaveBeenCalledOnce()
   })
 })

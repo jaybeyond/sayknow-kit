@@ -13,7 +13,7 @@ afterEach(() => cleanup())
 
 function mount(provider: "openrouter" | "zai", baseURL: string) {
   const onChange = vi.fn()
-  render(<ProviderPicker provider={provider} baseURL={baseURL} uiLocale="en" onChange={onChange} />)
+  render(<ProviderPicker section="endpoint" provider={provider} baseURL={baseURL} uiLocale="en" onChange={onChange} />)
   return onChange
 }
 

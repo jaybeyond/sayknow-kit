@@ -20,6 +20,7 @@ try {
   if (typeof prefs.customAccent === "string") {
     document.documentElement.style.setProperty("--tone-custom", prefs.customAccent)
   }
+  if (prefs.surfaceStyle === "clear") document.documentElement.classList.add("surface-clear")
   if (prefs.surfaceStyle === "native") {
     document.documentElement.classList.add("surface-native")
     const tauri = "__TAURI_INTERNALS__" in window || "__TAURI__" in window

@@ -22,6 +22,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { EmptyState } from "@/components/EmptyState"
 import { SearchField } from "@/components/SearchField"
 import { Textarea } from "@/components/ui/textarea"
 import { useClipboardHistory } from "@/hooks/useClipboardHistory"
@@ -686,24 +687,6 @@ function MemoEditor({
           </Button>
         </div>
       </div>
-    </div>
-  )
-}
-
-function EmptyState({
-  icon,
-  text,
-  hint,
-}: {
-  icon?: React.ReactNode
-  text: string
-  hint?: string
-}) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 py-12 text-center text-muted-foreground">
-      {icon}
-      <div className="mt-1 text-[13px] font-medium text-foreground/80">{text}</div>
-      {hint && <div className="max-w-[260px] text-[12px] leading-snug">{hint}</div>}
     </div>
   )
 }

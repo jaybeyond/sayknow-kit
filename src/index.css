@@ -28,6 +28,8 @@
   /* Floating layers (menus, dialogs, toasts) sit over busy content, so they
      are denser and blur what is under them. */
   --glass-float: rgb(252 252 254 / 0.78);
+  /* The same surface where nothing blurs what is behind it. */
+  --glass-float-plain: rgb(from var(--glass-float) r g b / max(alpha, 0.93));
 
   --background: rgb(255 255 255 / 0.55);
   --foreground: oklch(0.145 0 0);
@@ -205,6 +207,47 @@
   border: 1px solid var(--glass-rim);
   box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shade);
 }
+/* The chat header floats: the conversation scrolls on behind it and fades out
+   there, so no row of the window is spent on the bar. Only the button groups
+   have a surface; a mask does the fading because a live backdrop blur would
+   repaint with every streamed token. */
+@utility chat-header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  /* Between the groups, clicks and selection reach the text showing behind. */
+  pointer-events: none;
+}
+/* Drags the window from the strip where the conversation has already faded out. */
+@utility chat-header-drag {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: 28px;
+  pointer-events: auto;
+}
+@utility chat-header-group {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding-inline: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-rim);
+  background-color: var(--glass-float-plain);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shade);
+}
+@utility chat-scroller {
+  padding-top: 50px;
+  /* Clear of the header above and the jump button below. */
+  scroll-padding-block: 50px 34px;
+  mask-image: linear-gradient(to bottom, transparent 28px, black 50px, black calc(100% - 12px), transparent);
+}
 /* Apple's inset-grouped list: one sheet, rows inside it transparent and parted
    by hairlines inset to the text column. Rows never get their own sheet: a
    light translucent layer on another only muddies the glass. */
@@ -308,6 +351,28 @@ html[data-tone="custom"] {
      L 0.57 is the symmetric crossover (~4.5:1 on both sides). */
   --primary-foreground: oklch(from var(--tone-custom) clamp(0.15, (0.57 - l) * 1000, 1) 0 0);
   --glass-glow-cool: oklch(from var(--tone-custom) 0.72 0.14 calc(h + 150) / 0.2);
+}
+/* ─── Clear glass look ───
+   Settings → Style → Clear glass. Neutral see-through glass: no coloured light,
+   and sheets that are a pale film, so the desktop's own colour is the colour of
+   the panel. The popover sits on macOS's Liquid Glass (set_window_glass). */
+html.surface-clear {
+  --glass-glow-warm: transparent;
+  --glass-glow-cool: transparent;
+  --glass-rim: rgb(255 255 255 / 0.4);
+  --card: rgb(255 255 255 / 0.38);
+  --secondary: rgb(255 255 255 / 0.34);
+  --muted: rgb(255 255 255 / 0.32);
+  --muted-foreground: oklch(0.3 0 0);
+}
+html.surface-clear.dark {
+  --glass-base: #14171c;
+  --glass-tint-scale: 1;
+  --glass-rim: rgb(255 255 255 / 0.12);
+  --card: rgb(255 255 255 / 0.1);
+  --secondary: rgb(255 255 255 / 0.1);
+  --muted: rgb(255 255 255 / 0.1);
+  --muted-foreground: #c3c6cd;
 }
 /* ─── macOS native look ───
    Settings → Style → macOS. The panel the system draws for its own menu bar
@@ -790,6 +855,8 @@ html.material-only.dark.settings-window {
 }
 .t-shimmer::before {
   content: attr(data-text);
+  /* Decoration: the same words are already in the element. */
+  content: attr(data-text) / "";
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -817,6 +884,20 @@ html.material-only.dark.settings-window {
     background-position: 0% 0;
   }
 }
+/* A finished step's check draws itself once, from the short stroke out
+   (after Kokonut UI's AI Loading State, MIT). Paths set pathLength="1". */
+.t-check-draw {
+  stroke-dasharray: 1;
+  animation: t-check-draw 300ms cubic-bezier(0.23, 1, 0.32, 1) 50ms both;
+}
+@keyframes t-check-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .t-pill,
@@ -827,7 +908,8 @@ html.material-only.dark.settings-window {
   .t-badge,
   .t-badge > .t-badge-dot,
   .t-text-in,
-  .t-shimmer::before {
+  .t-shimmer::before,
+  .t-check-draw {
     animation: none !important;
   }
   /* Suppress press-scale feedback across every control when Reduce Motion is on. */

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, Folder, HardDrive, Package, ShieldAlert, SlidersHorizontal, Trash2 } from "lucide-react"
+import { AlertTriangle, Check, CheckCircle2, ChevronLeft, ChevronRight, HardDrive, LoaderCircle, Package, ShieldAlert, SlidersHorizontal, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { StorageMeter, type MeterPart } from "@/components/StorageMeter"
 import { formatBytes } from "@/lib/system-metrics-store"
 import {
   cancelRemoval, getSnapshot, initialize, openAppRemoval, removeSelected,
@@ -10,6 +11,7 @@ import {
 } from "@/lib/mole-store"
 import { MAINTENANCE_IDS, openFullDiskAccessSettings, type CleanedItem, type CleanPreviewItem, type MaintenanceTask, type MoleAnalyze, type MoleResult } from "@/lib/mole"
 import { relaunchApp } from "@/lib/tools-store"
+import { cn } from "@/lib/utils"
 
 type T = (key: string) => string
 type Props = { t: T; active: boolean }
@@ -135,6 +137,8 @@ export function MolePanel({ t, active }: Props) {
   const scroller = useRef<HTMLDivElement | null>(null)
   const openedFrom = useRef<ToolPage | null>(null)
   const pageButtons = useRef<Partial<Record<ToolPage, HTMLButtonElement | null>>>({})
+  // The clean button turns into what the clean gave back for a moment, then returns.
+  const [settledClean, setSettledClean] = useState(state.sessions.cache.lastRunAt)
   const { info, sessions, apps, busy, preview } = state
   const available = info !== "loading" && info?.supported === true && !state.detectionError
   const disabled = busy !== null || !available
@@ -151,6 +155,14 @@ export function MolePanel({ t, active }: Props) {
   useEffect(() => {
     if (active) void initialize().catch((error: unknown) => setActionError(String(error)))
   }, [active])
+  const cleanRunAt = state.sessions.cache.lastRunAt
+  const cleanBytes = state.sessions.cache.result?.mode === "clean" ? state.sessions.cache.result.bytes : null
+  const freed = cleanRunAt !== null && cleanRunAt !== settledClean ? cleanBytes !== null ? formatBytes(cleanBytes, 1000) : "" : null
+  useEffect(() => {
+    if (cleanRunAt === settledClean) return
+    const timer = window.setTimeout(() => setSettledClean(cleanRunAt), 1800)
+    return () => window.clearTimeout(timer)
+  }, [cleanRunAt, settledClean])
   useEffect(() => {
     if (!preview) return
     const timer = window.setTimeout(() => setExpiredToken(preview.token), Math.max(0, preview.expires_at_ms - Date.now()))
@@ -176,6 +188,7 @@ export function MolePanel({ t, active }: Props) {
   ]
   const confirmationSession = confirmAction?.action === "clean" ? sessions.cache : sessions.tune
   const canConfirm = confirmAction && !disabled && !confirmationSession.stale && confirmationSession === confirmAction.snapshot
+  const cleaning = busy === "cache" && !state.refreshing
   const progressId = busy === "cache" || busy === "tune" ? busy : page === "cache" || page === "tune" ? page : null
 
   return <div className="flex min-h-0 flex-1 flex-col">
@@ -185,8 +198,13 @@ export function MolePanel({ t, active }: Props) {
       {page === "home" ? <h2 className="truncate text-[13px] font-semibold">{t("tools.mole.title")}</h2> : <Button ref={back} size="sm" variant="ghost" className={`-ml-2 h-7 text-xs ${press}`} onClick={() => setPage("home")}>
         <ChevronLeft aria-hidden="true" className="size-3.5" />{t("tools.mole.back")}
       </Button>}
-      {page === "cache" && <Button size="sm" variant="secondary" className={`h-7 text-xs ${press}`} disabled={disabled || sessions.cache.stale || !sessions.cache.updatedAt} onClick={(event) => { origin.current = event.currentTarget; setConfirmAction({ action: "clean", snapshot: sessions.cache }) }}>
-        <Trash2 aria-hidden="true" className="size-3.5" />{t("tools.mole.cleanNow")}
+      {page === "cache" && <Button size="sm" variant="secondary" className={cn("h-7 text-xs", press, freed !== null && "bg-emerald-600 text-white disabled:opacity-100 dark:bg-emerald-500 dark:text-emerald-950")} disabled={disabled || sessions.cache.stale || !sessions.cache.updatedAt} onClick={(event) => { origin.current = event.currentTarget; setConfirmAction({ action: "clean", snapshot: sessions.cache }) }}>
+        {/* One button through the whole clean: it spins while Mole works, then says what came back. */}
+        <span key={freed !== null ? "freed" : cleaning ? "busy" : "idle"} className="flex items-center gap-1.5 animate-in fade-in slide-in-from-bottom-1 duration-200 motion-reduce:animate-none">
+          {freed !== null ? <><Check aria-hidden="true" className="size-3.5" />{freed ? t("tools.mole.freed").replace("{size}", freed) : t("tools.mole.cleanResult")}</>
+            : cleaning ? <><LoaderCircle aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />{t("tools.mole.running")}</>
+              : <><Trash2 aria-hidden="true" className="size-3.5" />{t("tools.mole.cleanNow")}</>}
+        </span>
       </Button>}
       {page === "tune" && <Button size="sm" variant="secondary" className={`h-7 text-xs ${press}`} disabled={disabled || sessions.tune.stale || !sessions.tune.updatedAt} onClick={(event) => { origin.current = event.currentTarget; setConfirmAction({ action: "optimize", snapshot: sessions.tune }) }}>
         <SlidersHorizontal aria-hidden="true" className="size-3.5" />{t("tools.mole.optimizeNow")}
@@ -214,7 +232,7 @@ export function MolePanel({ t, active }: Props) {
     </nav>
     <Section icon={HardDrive} title={t("tools.mole.session.disk")} hint={t("tools.mole.session.diskHint")} detailsLabel={t("tools.mole.technical")} note={`${t("tools.mole.intro")} ${t("tools.mole.diskOverlap")}`} count={sessions.disk.analyze?.entries.length}>
       <ScanState state={sessions.disk} busy={busy === "disk"} t={t} />
-      {sessions.disk.analyze ? <DiskList analyze={sessions.disk.analyze} t={t} /> : <Empty t={t} />}
+      {sessions.disk.analyze?.entries.length ? <DiskMeter analyze={sessions.disk.analyze} t={t} /> : <Empty t={t} />}
     </Section>
     </>}
 
@@ -222,12 +240,7 @@ export function MolePanel({ t, active }: Props) {
       <ScanState state={sessions.cache} busy={busy === "cache"} hideStatus={busy === "cache"} t={t} />
       {state.fullDiskAccess === false && <FullDiskAccessNote t={t} run={execute} />}
       {sessions.cache.result && <CleanResult session={sessions.cache} t={t} />}
-      {sessions.cache.scanResult && <div className="glass-group px-3 py-2.5">
-        <div className="text-[11px] text-muted-foreground">{t("tools.mole.expected")}</div>
-        <div className="mt-0.5 text-xl font-semibold tabular-nums">{sessions.cache.scanResult.bytes !== null ? formatBytes(sessions.cache.scanResult.bytes, 1000) : t("tools.mole.unknownSize")}</div>
-        {sessions.cache.scanResult.partial && <p className="mt-1 text-[11px] text-muted-foreground">{t("tools.mole.partialEstimate")}</p>}
-      </div>}
-      <CleanList items={sessions.cache.items} t={t} />
+      {sessions.cache.items.length ? <CleanMeter session={sessions.cache} t={t} /> : <Empty t={t} />}
     </Section>}
 
     {page === "tune" && <Section icon={SlidersHorizontal} title={t("tools.mole.session.tune")} hint={t("tools.mole.session.tuneHint")} detailsLabel={t("tools.mole.technical")} note={t("tools.mole.adminNotice")} count={sessions.tune.updatedAt !== null ? sessions.tune.maintenance.length : undefined}>
@@ -330,36 +343,62 @@ export function MolePanel({ t, active }: Props) {
   </div>
 }
 
-function DiskList({ analyze, t }: { analyze: MoleAnalyze; t: T }) {
+const sizeOf = (bytes: number | null, t: T) => bytes !== null ? formatBytes(bytes, 1000) : t("tools.mole.unknownSize")
+
+/** Where the space goes: the three largest folders, then everything else as one part. */
+function DiskMeter({ analyze, t }: { analyze: MoleAnalyze; t: T }) {
   const entries = [...analyze.entries].sort((a, b) => b.size - a.size)
-  const max = Math.max(1, ...entries.map((entry) => entry.size))
-  if (!entries.length) return <Empty t={t} />
-  return <ul aria-label={t("tools.mole.session.disk")} className={listStyle}>{entries.map((entry) => <li key={`${entry.path}:${entry.name}`} className="px-3 py-2.5">
-    <div className="flex items-center justify-between gap-2 text-[13px]"><span className="flex min-w-0 items-center gap-1.5 break-words"><Folder aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />{entry.name}</span><span className="shrink-0 tabular-nums text-muted-foreground">{formatBytes(entry.size, 1000)}</span></div>
-    <p className={`mt-1 ${pathStyle}`}>{entry.path}</p>
-    <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-foreground/10"><div className="h-full rounded-full bg-primary/60" style={{ width: `${entry.size / max * 100}%` }} /></div>
-  </li>)}</ul>
+  const total = analyze.total_size ?? entries.reduce((sum, entry) => sum + entry.size, 0)
+  const largestIn = (path: string) => {
+    const prefix = path.endsWith("/") ? path : `${path}/`
+    return analyze.large_files.filter((file) => file.path.startsWith(prefix)).sort((a, b) => b.size - a.size)[0]
+  }
+  const parts: MeterPart[] = entries.slice(0, 3).map((entry) => {
+    const file = largestIn(entry.path)
+    return { id: `${entry.path}:${entry.name}`, name: entry.name, bytes: entry.size, size: formatBytes(entry.size, 1000), body: <>
+      <p className={pathStyle}>{entry.path}</p>
+      {file && <div className="mt-1.5 flex items-baseline justify-between gap-2 text-[12px]">
+        <span className="min-w-0 break-words"><span className="text-muted-foreground">{t("tools.mole.largest")} · </span>{file.name}</span>
+        <span className="shrink-0 tabular-nums text-muted-foreground">{formatBytes(file.size, 1000)}</span>
+      </div>}
+    </> }
+  })
+  const rest = entries.slice(3)
+  if (rest.length) {
+    const bytes = rest.reduce((sum, entry) => sum + entry.size, 0)
+    parts.push({ id: "other", name: t("tools.mole.other").replace("{count}", String(rest.length)), bytes, size: formatBytes(bytes, 1000), body:
+      <ul className="space-y-2">{rest.map((entry) => <li key={`${entry.path}:${entry.name}`}>
+        <div className="flex items-baseline justify-between gap-2 text-[12px]"><span className="min-w-0 break-words">{entry.name}</span><span className="shrink-0 tabular-nums text-muted-foreground">{formatBytes(entry.size, 1000)}</span></div>
+        <p className={pathStyle}>{entry.path}</p>
+      </li>)}</ul> })
+  }
+  return <StorageMeter label={t("tools.mole.analyzed")} value={formatBytes(total, 1000)} parts={parts} listLabel={t("tools.mole.session.disk")} />
 }
-function CleanList({ items, t }: { items: CleanPreviewItem[]; t: T }) {
-  if (!items.length) return <Empty t={t} />
+
+/** What a clean would take, part by part; each part opens onto the rows Mole listed for it. */
+function CleanMeter({ session, t }: { session: SessionState; t: T }) {
   const groups = new Map<string, CleanPreviewItem[]>()
-  for (const item of items) {
+  for (const item of session.items) {
     const rows = groups.get(item.section)
     if (rows) rows.push(item)
     else groups.set(item.section, [item])
   }
-  return <div role="region" aria-label={t("tools.mole.session.cache")} className={listStyle}>
-    {[...groups].map(([section, rows]) => <div key={section} className="px-3 py-2.5">
-      <h4 className="mb-2 text-[11px] font-medium text-muted-foreground">{label(t, `tools.mole.section.${section}`, section)}</h4>
-      <ul className="space-y-2">{rows.map((item) => <li key={item.id}>
-        <details className="group text-[13px]">
-          <summary className="flex cursor-pointer items-start gap-2"><ChevronRight aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-open:rotate-90 motion-reduce:transition-none" /><span className="min-w-0 flex-1 break-words">{label(t, `tools.mole.item.${item.name}`, item.name)}</span><span className="shrink-0 tabular-nums text-muted-foreground">{item.status === "skipped" ? t("tools.mole.status.skipped") : item.bytes !== null ? formatBytes(item.bytes, 1000) : "—"}</span></summary>
+  const parts: MeterPart[] = [...groups].map(([section, rows]) => {
+    const measured = rows.flatMap((item) => item.bytes !== null && item.status !== "skipped" ? [item.bytes] : [])
+    const bytes = measured.reduce((sum, value) => sum + value, 0)
+    return { id: section, name: label(t, `tools.mole.section.${section}`, section), bytes, size: measured.length ? formatBytes(bytes, 1000) : "—", body:
+      <ul className="space-y-1.5">{rows.map((item) => <li key={item.id}>
+        <details className="group text-[12px]">
+          <summary className="flex cursor-pointer items-start gap-1.5"><ChevronRight aria-hidden="true" className="mt-[2px] size-3 shrink-0 text-muted-foreground transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-open:rotate-90 motion-reduce:transition-none" /><span className="min-w-0 flex-1 break-words">{label(t, `tools.mole.item.${item.name}`, item.name)}</span><span className="shrink-0 tabular-nums text-muted-foreground">{item.status === "skipped" ? t("tools.mole.status.skipped") : item.bytes !== null ? formatBytes(item.bytes, 1000) : "—"}</span></summary>
           <p className="mt-1 break-words text-[11px] leading-relaxed text-muted-foreground select-text">{item.detail}</p>
         </details>
         {item.status === "manual" && <p className="mt-0.5 text-[11px] text-muted-foreground">{t("tools.mole.manual")}</p>}
-      </li>)}</ul>
-    </div>)}
-  </div>
+      </li>)}</ul> }
+  }).sort((a, b) => b.bytes - a.bytes)
+  const result = session.scanResult
+  const total = result ? sizeOf(result.bytes, t) : formatBytes(parts.reduce((sum, part) => sum + part.bytes, 0), 1000)
+  return <StorageMeter label={t("tools.mole.expected")} value={total} parts={parts} listLabel={t("tools.mole.session.cache")}
+    note={result?.partial ? <p className="mt-1 text-[11px] text-muted-foreground">{t("tools.mole.partialEstimate")}</p> : undefined} />
 }
 function MaintenanceList({ tasks, t }: { tasks: MaintenanceTask[]; t: T }) {
   if (!tasks.length) return <Empty t={t} />

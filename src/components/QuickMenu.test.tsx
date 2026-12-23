@@ -70,7 +70,7 @@ describe("QuickMenu release badge", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Settings" }))
     const standardBtn = screen.getByRole("button", { name: "Standard" })
-    const codingBtn = screen.getByRole("button", { name: "Coding" })
+    const codingBtn = screen.getByRole("button", { name: "Bot" })
     expect(standardBtn.getAttribute("aria-pressed")).toBe("true")
     expect(codingBtn.getAttribute("aria-pressed")).toBe("false")
 

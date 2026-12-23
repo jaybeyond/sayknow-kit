@@ -150,6 +150,19 @@ describe("popover opacity", () => {
   })
 })
 
+it("lets the tint go down to nothing where the window is blurred", () => {
+  expect(popoverOpacity(0, 0)).toBe(0)
+  expect(popoverOpacity(-5, 0)).toBe(0)
+})
+
+it("restores a dragged popover size and drops an unusable one", async () => {
+  localStorage.setItem("sayknow:prefs", JSON.stringify({ popoverWidth: 700, popoverHeight: 900 }))
+  expect((await mount()).result.current.settings).toMatchObject({ popoverWidth: 700, popoverHeight: 900 })
+  cleanup()
+  localStorage.setItem("sayknow:prefs", JSON.stringify({ popoverWidth: 10, popoverHeight: "x" }))
+  expect((await mount()).result.current.settings).toMatchObject({ popoverWidth: 480, popoverHeight: 580 })
+})
+
 describe("surface style", () => {
   it("keeps a saved native look and drops an unknown one", async () => {
     localStorage.setItem("sayknow:prefs", JSON.stringify({ surfaceStyle: "native" }))

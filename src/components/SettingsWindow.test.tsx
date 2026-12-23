@@ -130,6 +130,8 @@ const settings = {
   customTranslatePrompt: "",
   customRefinePrompt: "",
   windowMode: "normal",
+  popoverWidth: 480,
+  popoverHeight: 580,
   translateEngine: "llm",
   deeplFormality: "default",
   workspaceMode: "translate",
@@ -196,7 +198,7 @@ describe("SettingsWindow chat mode & skc one-click installer", () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole("button", { name: "Coding (SKC)" }))
+    fireEvent.click(screen.getByRole("button", { name: "Bot" }))
     expect(update).toHaveBeenCalledWith({ chatMode: "coding" })
 
     const installBtn = await screen.findByRole("button", { name: "One-click install" })
@@ -321,6 +323,32 @@ describe("SettingsWindow chat mode & skc one-click installer", () => {
     expect(alert.textContent).toContain("v0.9.6")
   })
 
+  it("splits Connection into API key, Account and Bot tabs, opening on the one in use", () => {
+    window.history.replaceState(null, "", "/?section=connection")
+    render(
+      <SettingsWindow
+        settings={{ ...settings, uiLocale: "en" }}
+        update={vi.fn()}
+        onLogout={vi.fn()}
+        themeMode="system"
+        setThemeMode={vi.fn()}
+      />,
+    )
+    const apiTab = screen.getByRole("tab", { name: /^API key/ })
+    expect(apiTab.getAttribute("aria-selected")).toBe("true")
+    expect(apiTab.textContent).toContain("In use")
+    expect(screen.getByText(UI_STRINGS.en["provider.preset.openrouter"])).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("tab", { name: "Account" }))
+    expect(screen.queryByText(UI_STRINGS.en["provider.preset.openrouter"])).toBeNull()
+    expect(screen.getByText(UI_STRINGS.en["settings.providerTab.account.body"])).toBeTruthy()
+    expect(screen.getByText(UI_STRINGS.en["settings.model"])).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("tab", { name: "Bot" }))
+    expect(screen.queryByText(UI_STRINGS.en["settings.model"])).toBeNull()
+    expect(document.getElementById("settings-skc-providers")).toBeTruthy()
+  })
+
   it("lets users sign in and sign out of Coding mode (skc) providers from Settings -> Connection", async () => {
     mocks.desktop = true
     mocks.status = {
@@ -346,7 +374,8 @@ describe("SettingsWindow chat mode & skc one-click installer", () => {
       />,
     )
 
-    // Connected provider appears in Settings -> Connection.
+    // Connected provider appears under Settings -> Connection -> Bot.
+    fireEvent.click(screen.getByRole("tab", { name: "Bot" }))
     const skcSection = document.getElementById("settings-skc-providers")!
     expect(await within(skcSection).findByText("Claude")).toBeTruthy()
 

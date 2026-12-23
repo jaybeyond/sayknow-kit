@@ -553,9 +553,6 @@ export function SkcCodingProvidersSection({
           </>
         )}
       </div>
-      <p className="px-3 text-[11.5px] leading-snug break-keep text-muted-foreground">
-        {t("settings.skc.providersFooter")}
-      </p>
     </section>
   )
 }

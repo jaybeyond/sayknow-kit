@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/runtime", () => ({ isTauri: () => false }))
 vi.mock("@/hooks/useModels", () => ({ useModels: () => ({ models: [] }) }))
-vi.mock("@/hooks/useHistory", () => ({ useHistory: () => ({ add: mocks.addHistory }) }))
+vi.mock("@/hooks/useHistory", () => ({ useHistory: () => ({ entries: [], add: mocks.addHistory, remove: vi.fn(), togglePin: vi.fn(), clear: vi.fn() }) }))
 vi.mock("@/hooks/useUsage", () => ({ useUsage: () => ({ record: mocks.recordUsage }) }))
 vi.mock("@/lib/translation-memory", () => ({
   translationMemory: { get: () => null, put: vi.fn() },
@@ -44,6 +44,8 @@ const settings: Settings = {
   customTranslatePrompt: "",
   customRefinePrompt: "",
   windowMode: "normal",
+  popoverWidth: 480,
+  popoverHeight: 580,
   translateEngine: "llm",
   deeplFormality: "default",
   deeplKey: "",
