@@ -94,6 +94,26 @@ describe("tray quit label", () => {
     }
   })
 })
+describe("conversation activity copy", () => {
+  it("translates every state, the jump button and a cut-off answer in all eight locales", () => {
+    for (const key of [
+      "chat.activity.running",
+      "chat.activity.waiting",
+      "chat.activity.failed",
+      "chat.activity.done",
+      "chat.jumpToLatest",
+      "chat.cutOff",
+    ]) {
+      for (const locale of UI_LOCALES) {
+        expect(UI_STRINGS[locale][key]?.trim(), `${locale} ${key}`).toBeTruthy()
+        if (locale !== "en") {
+          expect(UI_STRINGS[locale][key], `${locale} ${key}`).not.toBe(UI_STRINGS.en[key])
+        }
+      }
+    }
+  })
+})
+
 describe("about page links", () => {
   it("labels every external account link in every locale", () => {
     for (const locale of UI_LOCALES) {
@@ -200,6 +220,10 @@ const REQUIRED_MOLE_KEYS = [
   "cleanedNone",
   "cleanedAll",
   "afterClean",
+  "freed",
+  "analyzed",
+  "other",
+  "largest",
   "fdaMissing",
   "fdaOpen",
   "fdaRestart",
@@ -339,7 +363,7 @@ const REQUIRED_MOLE_KEYS = [
 describe("Mac cleanup translations", () => {
   it("has exactly the approved keys in all eight product locales, without obsolete aliases", () => {
     expect([...UI_LOCALES].sort()).toEqual(["de", "en", "es", "fr", "ja", "ko", "vi", "zh"])
-    expect(REQUIRED_MOLE_KEYS).toHaveLength(178)
+    expect(REQUIRED_MOLE_KEYS).toHaveLength(182)
     for (const locale of UI_LOCALES) {
       const keys = Object.keys(UI_STRINGS[locale]).filter((key) => key.startsWith("tools.mole."))
       expect(keys.sort(), locale).toEqual([...REQUIRED_MOLE_KEYS].sort())
@@ -353,6 +377,8 @@ describe("Mac cleanup translations", () => {
       "tools.mole.removeHeading": ["{name}"],
       "tools.mole.selectionCount": ["{count}"],
       "tools.mole.cleanedCount": ["{count}"],
+      "tools.mole.other": ["{count}"],
+      "tools.mole.freed": ["{size}"],
       "tools.mole.error.mole_app_running_unverified": ["{pid}"],
     }
     for (const locale of UI_LOCALES) {

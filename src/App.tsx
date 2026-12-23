@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react"
 import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow"
 import { popoverOpacity, type Settings, useSettings } from "./hooks/useSettings"
+import { useScheduleExecutor } from "./hooks/useScheduleExecutor"
 import { useTheme } from "./hooks/useTheme"
 import { useDocumentLang, useT } from "./i18n"
 import { LoginPanel } from "./components/LoginPanel"
@@ -28,6 +29,7 @@ function useSurfaceStyle({
   useEffect(() => {
     const root = document.documentElement
     root.classList.toggle("surface-native", style === "native")
+    root.classList.toggle("surface-clear", style === "clear")
     root.classList.toggle("material-only", materialOnly)
     if (glassTone === "ember") delete root.dataset.tone
     else root.dataset.tone = glassTone
@@ -48,11 +50,17 @@ function App() {
 
 function MainRoot() {
   const { settings, update, clearKey, isLoggedIn, loaded, refreshOAuth } = useSettings()
+  useScheduleExecutor(settings, loaded, isLoggedIn)
   const { mode: themeMode, setMode: setThemeMode } = useTheme()
   const { t } = useT(settings.uiLocale)
   useDocumentLang(settings.uiLocale)
   const materialOnly = useSurfaceStyle(settings)
   const contentRef = useRef<HTMLDivElement>(null)
+
+  const clearGlass = settings.surfaceStyle === "clear"
+  useEffect(() => {
+    if (isTauri()) void invoke("set_window_glass", { clear: clearGlass }).catch(() => {})
+  }, [clearGlass])
 
   // Push the tray tooltip and the right-click menu's quit label whenever the
   // UI locale settles. The Rust side only bakes in locale-neutral defaults;

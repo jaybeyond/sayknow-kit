@@ -141,17 +141,25 @@ export function OAuthProviderCard({
           disabled={!signedIn || !chatReady}
           onClick={onSelect}
           aria-pressed={active}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:cursor-default"
+          className="group flex min-w-0 flex-1 items-center gap-2.5 text-left disabled:cursor-default"
         >
+          {/* Same radio as the API key list: signing in is not the same as
+              choosing — this marks which one chat and translation use. The
+              selected one stays marked while signed out or failing to refresh. */}
+          <span
+            aria-hidden
+            className={cn(
+              "flex size-4 shrink-0 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]",
+              active
+                ? signedIn
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-foreground/25 bg-foreground/10 text-muted-foreground"
+                : "border-foreground/25 group-disabled:border-foreground/10 [@media(hover:hover)]:group-enabled:group-hover:border-foreground/50",
+            )}
+          >
+            {active && <Check className="size-2.5" strokeWidth={3} />}
+          </span>
           <span className="truncate text-[13px] font-medium">{definition.name}</span>
-          {/* The selected provider stays marked while signed out or failing to
-              refresh, so the row still says which account the app is set to. */}
-          {active && (
-            <Check
-              aria-hidden="true"
-              className={cn("size-3.5 shrink-0", signedIn ? "text-primary" : "text-muted-foreground")}
-            />
-          )}
         </button>
 
         {signedIn ? (
@@ -190,23 +198,23 @@ export function OAuthProviderCard({
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          className="mt-2 text-[12px]"
+          className="mt-2 ml-[26px] w-[calc(100%-26px)] text-[12px]"
         />
       )}
 
       {state.kind === "signed-in" && state.email && (
-        <p className="mt-0.5 text-[12px] text-muted-foreground">{state.email}</p>
+        <p className="mt-0.5 pl-[26px] text-[12px] text-muted-foreground">{state.email}</p>
       )}
       {!chatReady && (
-        <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
+        <p className="mt-0.5 pl-[26px] text-[12px] leading-snug text-muted-foreground">
           {t("provider.oauth.chatUnsupported")}
         </p>
       )}
       {state.kind === "working" && (
-        <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{state.message}</p>
+        <p className="mt-0.5 pl-[26px] text-[12px] leading-snug text-muted-foreground">{state.message}</p>
       )}
       {state.kind === "error" && (
-        <p className="mt-0.5 text-[12px] leading-snug break-words text-destructive">{state.message}</p>
+        <p className="mt-0.5 pl-[26px] text-[12px] leading-snug break-words text-destructive">{state.message}</p>
       )}
     </div>
   )

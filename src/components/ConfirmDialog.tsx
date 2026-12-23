@@ -2,7 +2,6 @@ import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -26,13 +25,12 @@ type Props = {
 export function ConfirmDialog(props: Props) {
   return (
     <Dialog open={props.open} onOpenChange={(open) => { if (!open) props.onCancel() }}>
-      <DialogContent className="w-[320px] gap-3 p-4" showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle className="text-sm">{props.message}</DialogTitle>
-          <DialogDescription className="sr-only">{props.message}</DialogDescription>
+      <DialogContent className="w-[320px] gap-4 bg-(--glass-base)! p-4" showCloseButton={false} aria-describedby={undefined}>
+        <DialogHeader className="sm:text-center">
+          <DialogTitle className="text-sm text-balance break-keep wrap-anywhere">{props.message}</DialogTitle>
         </DialogHeader>
-        <DialogFooter className="flex-row justify-end gap-2">
-          <Button variant="ghost" size="sm" onClick={props.onCancel}>
+        <DialogFooter className="grid grid-cols-2 gap-2">
+          <Button variant="secondary" size="sm" onClick={props.onCancel}>
             {props.cancelLabel}
           </Button>
           <Button

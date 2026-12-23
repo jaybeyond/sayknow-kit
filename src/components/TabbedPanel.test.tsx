@@ -26,16 +26,10 @@ vi.mock("@/lib/storage", () => ({
   },
 }))
 vi.mock("@/i18n", () => ({ useT: () => ({ t: (key: string) => key }) }))
-vi.mock("@/hooks/useHistory", () => ({
-  useHistory: () => ({ entries: [], remove: vi.fn(), togglePin: vi.fn(), clear: vi.fn() }),
-}))
-vi.mock("./HistoryMenu", () => ({
-  HistoryMenu: ({ open }: { open?: boolean }) => <div data-testid="history" data-open={String(!!open)} />,
-}))
 vi.mock("./QuickMenu", () => ({ QuickMenu: () => null }))
 vi.mock("./TranslatePanel", () => ({
-  TranslatePanel: ({ autofillRequest }: { autofillRequest?: number | null }) => (
-    <div data-testid="panel">translate:{autofillRequest ? "autofill" : "plain"}</div>
+  TranslatePanel: ({ autofillRequest, historyOpen }: { autofillRequest?: number | null; historyOpen?: boolean }) => (
+    <div data-testid="panel" data-history={String(!!historyOpen)}>translate:{autofillRequest ? "autofill" : "plain"}</div>
   ),
 }))
 vi.mock("./ChatPanel", () => ({ ChatPanel: () => <div data-testid="panel">chat</div> }))
@@ -54,7 +48,7 @@ import { TabbedPanel } from "./TabbedPanel"
 import { HELD_RETRY_MS, HIDDEN_RELOAD_AFTER_MS, holdReload, page, resetReloadHoldsForTests } from "@/lib/idle-reload"
 
 const update = vi.fn()
-const settings = { uiLocale: "en", pinned: false, windowMode: "normal" } as unknown as Settings
+const settings = { uiLocale: "en", pinned: false, windowMode: "normal", popoverWidth: 480, popoverHeight: 580 } as unknown as Settings
 
 function mount(tab = "chat") {
   mocks.store.set("active-tab", tab)
@@ -68,7 +62,14 @@ function emit(name: string, payload: string) {
   act(() => mocks.handlers.get(name)?.({ payload }))
 }
 
-const panel = () => screen.findByTestId("panel").then((el) => el.textContent)
+const panel = () =>
+  waitFor(() => {
+    const visible = screen
+      .getAllByTestId("panel")
+      .filter((el) => !el.closest('[aria-hidden="true"]'))
+    expect(visible).toHaveLength(1)
+    return visible[0].textContent
+  })
 
 beforeEach(() => {
   mocks.store.clear()
@@ -233,7 +234,12 @@ describe("TabbedPanel global shortcuts", () => {
   it("shows the requested panel when a panel shortcut opened the popover", async () => {
     await mount("chat")
     emit("sayknow:open", "shortcut:clipboard")
-    await waitFor(() => expect(screen.getByTestId("panel").textContent).toBe("clipboard:list"))
+    await waitFor(async () => expect(await panel()).toBe("clipboard:list"))
+    // Chat stays mounted (hidden) so active prompts and drafts survive tab switches.
+    const hiddenChat = screen
+      .getAllByTestId("panel")
+      .find((el) => el.textContent === "chat" && el.closest('[aria-hidden="true"]'))
+    expect(hiddenChat).toBeTruthy()
   })
 
   it("asks translate to pull in the clipboard when opened on it by shortcut", async () => {
@@ -297,8 +303,13 @@ describe("TabbedPanel in-app shortcuts", () => {
     await mount()
     fireEvent.keyDown(window, { code: "KeyP", ctrlKey: true, shiftKey: true })
     expect(update).toHaveBeenCalledWith({ pinned: true })
+    // From another tab, the history shortcut lands on translate with the menu open.
     fireEvent.keyDown(window, { code: "KeyY", ctrlKey: true })
-    expect(screen.getByTestId("history").dataset.open).toBe("true")
+    expect(await panel()).toBe("translate:plain")
+    const translate = () => screen.getAllByTestId("panel").find((el) => el.textContent?.startsWith("translate"))!
+    expect(translate().dataset.history).toBe("true")
+    fireEvent.keyDown(window, { code: "KeyY", ctrlKey: true })
+    await waitFor(() => expect(translate().dataset.history).toBe("false"))
   })
 
   it("hides on Escape unless an overlay owns it", async () => {
@@ -346,5 +357,33 @@ describe("TabbedPanel tab strip fit", () => {
     expect(label("tab.translate").className).toContain("in-data-[tabs-fit=icons]:sr-only")
     // The label still names the button, so it stays reachable by name.
     expect(screen.getByRole("button", { name: "tab.clipboard" })).toBeTruthy()
+  })
+})
+
+describe("popover size", () => {
+  it("keeps the size an edge was dragged to without asking for it again", async () => {
+    const panelFor = (next: Partial<Settings>) => (
+      <TabbedPanel settings={{ ...settings, ...next }} update={update} onLogout={vi.fn()} themeMode="system" setThemeMode={vi.fn()} />
+    )
+    const resizes = () => mocks.invoke.mock.calls.filter(([cmd]) => cmd === "resize_main_window").map(([, args]) => args)
+    const { rerender } = render(panelFor({}))
+    await waitFor(() => expect(mocks.handlers.has("sayknow:resized")).toBe(true))
+    expect(resizes()).toEqual([{ width: 480, height: 580, resizable: true }])
+
+    act(() => {
+      mocks.handlers.get("sayknow:resized")?.({ payload: [650, 700] as never })
+      mocks.handlers.get("sayknow:resized")?.({ payload: [700.4, 800.5] as never })
+    })
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ popoverWidth: 700, popoverHeight: 801 }))
+    expect(update).toHaveBeenCalledTimes(1)
+    rerender(panelFor({ popoverWidth: 700, popoverHeight: 801 }))
+    expect(resizes()).toHaveLength(1)
+
+    rerender(panelFor({ popoverWidth: 700, popoverHeight: 801, windowMode: "compact" }))
+    rerender(panelFor({ popoverWidth: 700, popoverHeight: 801 }))
+    expect(resizes().slice(1)).toEqual([
+      { width: 720, height: 240, resizable: false },
+      { width: 700, height: 801, resizable: true },
+    ])
   })
 })

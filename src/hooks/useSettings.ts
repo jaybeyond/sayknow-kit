@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { isMacPlatform } from "@/lib/shortcuts"
 import { storage } from "@/lib/storage"
 import {
   DEEPL_ACCOUNT,
@@ -54,6 +55,9 @@ export type Prefs = {
   customRefinePrompt: string
   /** Compact mode shrinks the popover; useful when pinned alongside other apps. */
   windowMode: "compact" | "normal"
+  /** Normal mode's size in points: a preset, or wherever its edge was dragged. */
+  popoverWidth: number
+  popoverHeight: number
   /**
    * Which engine answers the translate tab. "deepl" is a dedicated MT
    * endpoint — far faster per call, but billed per source character against a
@@ -71,15 +75,15 @@ export type Prefs = {
   /** System alerts the user turned on. */
   systemAlerts: SystemAlertKind[]
   /** Tint over the glass in percent; the blurred desktop shows through the
-   *  rest. macOS blurs what is behind the window, so text there never competes
-   *  with the popover's own even at the low end. */
+   *  rest. macOS blurs what is behind the window, so 0 is still readable. */
   popoverOpacity: number
   /** Which glass the stored popoverOpacity was chosen for. 1 (or absent) is
    *  the flat, unblurred popover whose default was 95%. */
   surfaceGeneration: number
 
   /** Look of the popover and settings window. "glass" lays the brand-lit
-   *  gradient and the tint over the blur; "native" is macOS's own panel: the
+   *  gradient and the tint over the blur; "clear" is neutral see-through glass
+   *  (Liquid Glass on macOS 26+); "native" is macOS's own panel: the
    *  system material alone, grey fills, the system accent colour. */
   surfaceStyle: SurfaceStyle
 
@@ -112,20 +116,30 @@ export const FAVORITE_LANGS_MAX = 5
 export const CHAT_RECENT_CWDS_MAX = 6
 export const CHAT_MODES = ["standard", "coding"] as const
 export type ChatMode = (typeof CHAT_MODES)[number]
-export const SURFACE_STYLES = ["glass", "native"] as const
+export const SURFACE_STYLES = ["glass", "clear", "native"] as const
 export type SurfaceStyle = (typeof SURFACE_STYLES)[number]
 export const GLASS_TONES = ["ember", "ocean", "forest", "rose", "graphite", "custom"] as const
 export type GlassTone = (typeof GLASS_TONES)[number]
 export const AUTO_DELAYS = [500, 800, 1500] as const
 export type AutoDelay = (typeof AUTO_DELAYS)[number]
 
-export const POPOVER_OPACITY_MIN = 50
+/** Only macOS blurs what is behind the window; elsewhere the tint is all that
+ *  keeps the text readable, so it cannot go all the way down. */
+export const POPOVER_OPACITY_MIN = isMacPlatform() ? 0 : 50
 export const POPOVER_OPACITY_MAX = 100
+/** The tint each look starts from when it is chosen. */
+export const SURFACE_OPACITY: Partial<Record<SurfaceStyle, number>> = { glass: 72, clear: 20 }
+
+export const POPOVER_SIZES = {
+  default: [480, 580],
+  large: [640, 780],
+  xlarge: [860, 980],
+} as const
 
 /** A stored value from an older build, or a hand-edited one, still renders. */
-export function popoverOpacity(value: unknown): number {
+export function popoverOpacity(value: unknown, min = POPOVER_OPACITY_MIN): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULTS.popoverOpacity
-  return Math.min(POPOVER_OPACITY_MAX, Math.max(POPOVER_OPACITY_MIN, Math.round(value)))
+  return Math.min(POPOVER_OPACITY_MAX, Math.max(min, Math.round(value)))
 }
 
 const DEFAULTS: Prefs = {
@@ -144,6 +158,8 @@ const DEFAULTS: Prefs = {
   customTranslatePrompt: "",
   customRefinePrompt: "",
   windowMode: "normal",
+  popoverWidth: POPOVER_SIZES.default[0],
+  popoverHeight: POPOVER_SIZES.default[1],
   translateEngine: "llm",
   deeplFormality: "default",
   workspaceMode: "translate",
@@ -216,6 +232,10 @@ function sanitizePrefs(saved: Partial<Prefs> | null): Prefs {
     merged.popoverOpacity = DEFAULTS.popoverOpacity
   }
   // A hand-edited or future value falls back to the default look.
+  if (!(merged.popoverWidth >= 400 && merged.popoverHeight >= 420)) {
+    merged.popoverWidth = DEFAULTS.popoverWidth
+    merged.popoverHeight = DEFAULTS.popoverHeight
+  }
   if (!SURFACE_STYLES.includes(merged.surfaceStyle)) merged.surfaceStyle = DEFAULTS.surfaceStyle
   if (!GLASS_TONES.includes(merged.glassTone)) merged.glassTone = DEFAULTS.glassTone
   if (!/^#[0-9a-f]{6}$/i.test(merged.customAccent)) merged.customAccent = DEFAULTS.customAccent

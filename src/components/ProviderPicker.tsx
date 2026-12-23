@@ -36,7 +36,8 @@ type Props = {
   onAutoReachable?: () => void
   /** Raised after an OAuth sign-in or sign-out so settings re-derive state. */
   onAuthChanged?: () => void
-  compact?: boolean
+  /** Settings shows key-based endpoints and account sign-ins on separate tabs. */
+  section: "endpoint" | "oauth"
 }
 
 const PROVIDER_ORDER: EndpointProviderId[] = ["openrouter", "nvidia", "zai", "custom"]
@@ -55,7 +56,7 @@ export function ProviderPicker({
   onChange,
   onAutoReachable,
   onAuthChanged,
-  compact,
+  section,
 }: Props) {
   const { t } = useT(uiLocale)
 
@@ -88,133 +89,127 @@ export function ProviderPicker({
     onAutoReachable?.()
   }, [status, provider, baseURL, onAutoReachable])
 
+  if (section === "oauth") {
+    return (
+      <div className="glass-group">
+        {OAUTH_PROVIDER_IDS.map((id) => (
+          <OAuthProviderCard
+            key={id}
+            provider={id}
+            active={parseOAuthProvider(provider) === id}
+            uiLocale={uiLocale}
+            // OAuth providers carry no endpoint of their own; the base URL
+            // stays whatever the key-based provider had, unused.
+            onSelect={() => {
+              // Carry the model over too. Leaving the previous provider's id
+              // in place is what sent an OpenRouter model name to Anthropic.
+              onChange({
+                provider: oauthProviderRef(id),
+                baseURL,
+                model: defaultOAuthModel(id),
+              })
+            }}
+            onAuthChanged={() => onAuthChanged?.()}
+          />
+        ))}
+      </div>
+    )
+  }
+
   return (
-    <div className={compact ? "space-y-3" : "space-y-5"}>
-      <section className="space-y-1.5">
-        <Label className="px-3 text-[11px] font-medium text-muted-foreground">{t("provider.label")}</Label>
-        <div className="glass-group">
-          {PROVIDER_ORDER.map((id) => {
-            const active = provider === id
-            const showStatus = active && id === "custom"
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => pick(id)}
-                className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [@media(hover:hover)]:hover:bg-accent/50"
-              >
-                <span
-                  aria-hidden
+    <div className="glass-group">
+      {PROVIDER_ORDER.map((id) => {
+        const active = provider === id
+        const showStatus = active && id === "custom"
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={active}
+            onClick={() => pick(id)}
+            className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] [@media(hover:hover)]:hover:bg-accent/50"
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "mt-px flex size-4 shrink-0 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150",
+                active
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-foreground/25",
+              )}
+            >
+              {active && <Check className="size-2.5" strokeWidth={3} />}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5">
+                <span className="text-[13px] font-medium leading-snug">
+                  {t(`provider.preset.${id}`)}
+                </span>
+                {showStatus && (
+                  <StatusBadge status={status} uiLocale={uiLocale} />
+                )}
+              </span>
+              <span className="mt-0.5 line-clamp-2 block text-[12px] leading-snug text-muted-foreground">
+                {t(`provider.${id}.body`)}
+              </span>
+            </span>
+          </button>
+        )
+      })}
+
+      {provider === "zai" && (
+        <div className="px-3 py-2.5">
+          <div
+            role="radiogroup"
+            aria-label={t("provider.zai.plan.label")}
+            className="grid h-7 grid-cols-2 gap-0.5 rounded-full bg-foreground/[0.06] p-0.5 dark:bg-white/[0.06]"
+          >
+            {ZAI_PLANS.map((plan) => {
+              const selected = baseURL === plan.base
+              return (
+                <button
+                  key={plan.base}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => onChange({ provider, baseURL: plan.base })}
                   className={cn(
-                    "mt-px flex size-4 shrink-0 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150",
-                    active
-                      ? "border-primary bg-primary text-primary-foreground"
-                      : "border-foreground/25",
+                    "relative h-6 rounded-full px-2 text-[12px] font-medium whitespace-nowrap transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100",
+                    selected
+                      ? "glass-raised text-foreground"
+                      : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
                   )}
                 >
-                  {active && <Check className="size-2.5" strokeWidth={3} />}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5">
-                    <span className="text-[13px] font-medium leading-snug">
-                      {t(`provider.preset.${id}`)}
-                    </span>
-                    {showStatus && (
-                      <StatusBadge status={status} uiLocale={uiLocale} />
-                    )}
-                  </span>
-                  <span className="mt-0.5 line-clamp-2 block text-[12px] leading-snug text-muted-foreground">
-                    {t(`provider.${id}.body`)}
-                  </span>
-                </span>
-              </button>
-            )
-          })}
-
-          {provider === "zai" && (
-            <div className="px-3 py-2.5">
-              <div
-                role="radiogroup"
-                aria-label={t("provider.zai.plan.label")}
-                className="grid h-7 grid-cols-2 gap-0.5 rounded-full bg-foreground/[0.06] p-0.5 dark:bg-white/[0.06]"
-              >
-                {ZAI_PLANS.map((plan) => {
-                  const selected = baseURL === plan.base
-                  return (
-                    <button
-                      key={plan.base}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => onChange({ provider, baseURL: plan.base })}
-                      className={cn(
-                        "relative h-6 rounded-full px-2 text-[12px] font-medium whitespace-nowrap transition-[color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:active:scale-100",
-                        selected
-                          ? "glass-raised text-foreground"
-                          : "text-muted-foreground [@media(hover:hover)]:hover:text-foreground",
-                      )}
-                    >
-                      {t(plan.label)}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          <div className="px-3 py-2.5">
-            <Label htmlFor="provider-base-url" className="text-[12px] font-normal text-muted-foreground">
-              {t("provider.baseURL")}
-            </Label>
-            <Input
-              id="provider-base-url"
-              value={baseURL}
-              onChange={(e) =>
-                onChange({ provider, baseURL: e.target.value })
-              }
-              readOnly={provider !== "custom"}
-              placeholder={
-                provider === "custom" || !activePreset
-                  ? "https://your-endpoint/v1"
-                  : activePreset.baseURL
-              }
-              className={cn(
-                "mt-1.5 font-mono text-[12px]",
-                provider !== "custom" && "text-muted-foreground",
-              )}
-            />
+                  {t(plan.label)}
+                </button>
+              )
+            })}
           </div>
         </div>
-      </section>
+      )}
 
-      <section className="space-y-1.5">
-        <Label className="px-3 text-[11px] font-medium text-muted-foreground">
-          {t("provider.oauth.label")}
+      <div className="px-3 py-2.5">
+        <Label htmlFor="provider-base-url" className="text-[12px] font-normal text-muted-foreground">
+          {t("provider.baseURL")}
         </Label>
-        <div className="glass-group">
-          {OAUTH_PROVIDER_IDS.map((id) => (
-            <OAuthProviderCard
-              key={id}
-              provider={id}
-              active={parseOAuthProvider(provider) === id}
-              uiLocale={uiLocale}
-              // OAuth providers carry no endpoint of their own; the base URL
-              // stays whatever the key-based provider had, unused.
-              onSelect={() => {
-                // Carry the model over too. Leaving the previous provider's id
-                // in place is what sent an OpenRouter model name to Anthropic.
-                onChange({
-                  provider: oauthProviderRef(id),
-                  baseURL,
-                  model: defaultOAuthModel(id),
-                })
-              }}
-              onAuthChanged={() => onAuthChanged?.()}
-            />
-          ))}
-        </div>
-      </section>
+        <Input
+          id="provider-base-url"
+          value={baseURL}
+          onChange={(e) =>
+            onChange({ provider, baseURL: e.target.value })
+          }
+          readOnly={provider !== "custom"}
+          placeholder={
+            provider === "custom" || !activePreset
+              ? "https://your-endpoint/v1"
+              : activePreset.baseURL
+          }
+          className={cn(
+            "mt-1.5 font-mono text-[12px]",
+            provider !== "custom" && "text-muted-foreground",
+          )}
+        />
+      </div>
     </div>
   )
 }

@@ -35,6 +35,8 @@ import { LangPicker } from "./LangPicker"
 import { useDebounce } from "@/hooks/useDebounce"
 import { useModels } from "@/hooks/useModels"
 import { useHistory } from "@/hooks/useHistory"
+import { HistoryMenu } from "@/components/HistoryMenu"
+import type { HistoryEntry } from "@/lib/history"
 import { useUsage } from "@/hooks/useUsage"
 import { FAVORITE_LANGS_MAX, type Settings } from "@/hooks/useSettings"
 import type { ThemeMode } from "@/hooks/useTheme"
@@ -113,6 +115,11 @@ type Props = {
   onAutofillHandled?: () => void
   /** False when the user deferred AI provider setup on the welcome screen. */
   providerConnected?: boolean
+  /** The history menu is opened by ⌘Y from any tab, so its state lives above. */
+  historyOpen?: boolean
+  onHistoryOpenChange?: (open: boolean) => void
+  onRestoreHistory?: (entry: HistoryEntry) => void
+  historyHint?: string
 }
 
 export function TranslatePanel({
@@ -122,6 +129,10 @@ export function TranslatePanel({
   autofillRequest,
   onAutofillHandled,
   providerConnected = true,
+  historyOpen,
+  onHistoryOpenChange,
+  onRestoreHistory,
+  historyHint,
 }: Props) {
   const { t } = useT(settings.uiLocale)
   // What was on screen before an idle reload comes back as it was; the result
@@ -149,9 +160,13 @@ export function TranslatePanel({
   const [stackedSplit, setStackedSplit] = useState(STACKED_SPLIT)
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const { models } = useModels(settings.apiKey, settings.baseURL, settings.provider)
-  // History is listed and restored from the tab strip; this panel only files
-  // new entries into it.
-  const { add: addHistory } = useHistory()
+  const {
+    entries: historyEntries,
+    add: addHistory,
+    remove: removeHistory,
+    togglePin: toggleHistoryPin,
+    clear: clearHistory,
+  } = useHistory()
   const { record: recordUsage } = useUsage()
   useReloadHold(translating || refining || rewriteBusy)
   useBeforeReload(() => {
@@ -887,6 +902,23 @@ export function TranslatePanel({
             />
           </>
         )}
+        <div className="ml-auto shrink-0">
+          <HistoryMenu
+            entries={historyEntries}
+            onRestore={(entry) => {
+              // A restored entry is a translation; show it on the translate side.
+              if (rewriteMode) update({ workspaceMode: "translate" })
+              onRestoreHistory?.(entry)
+            }}
+            onRemove={removeHistory}
+            onTogglePin={toggleHistoryPin}
+            onClear={clearHistory}
+            uiLocale={settings.uiLocale}
+            open={historyOpen}
+            onOpenChange={onHistoryOpenChange}
+            shortcutHint={historyHint}
+          />
+        </div>
       </div>
 
       {showSetupBanner && (

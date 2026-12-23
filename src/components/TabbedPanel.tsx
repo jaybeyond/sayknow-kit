@@ -12,9 +12,7 @@ import {
   Wrench,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { HistoryMenu } from "./HistoryMenu"
 import { QuickMenu } from "./QuickMenu"
-import { useHistory } from "@/hooks/useHistory"
 import type { HistoryEntry } from "@/lib/history"
 import { TranslatePanel, type TranslateInjection } from "./TranslatePanel"
 // Only the translate tab is on screen when the popover opens, so the other
@@ -89,6 +87,10 @@ export function TabbedPanel(props: Props) {
     const stored = storage.get<string>(TAB_KEY)
     return stored === "usage" ? "tools" : ((stored ?? "translate") as Tab)
   })
+  // Once Chat has been opened, keep it mounted across tab switches so drafts,
+  // attachments, and active streaming/coding sessions never unmount or stall.
+  const [chatVisited, setChatVisited] = useState(() => tab === "chat")
+  const [chatBusy, setChatBusy] = useState(false)
   // Native hide/show signals are reliable even when macOS keeps the WebView
   // document visible or does not give the popover focus.
   const [popoverVisible, setPopoverVisible] = useState(() => !isTauri())
@@ -128,25 +130,26 @@ export function TabbedPanel(props: Props) {
     timer = setTimeout(attempt, HIDDEN_RELOAD_AFTER_MS)
     return () => clearTimeout(timer)
   }, [popoverVisible])
-  const {
-    entries: historyEntries,
-    remove: removeHistory,
-    togglePin: toggleHistoryPin,
-    clear: clearHistory,
-  } = useHistory()
   useEffect(() => {
     if (!isTauri()) return
     void invoke("set_pinned", { pinned: props.settings.pinned }).catch(() => {})
   }, [props.settings.pinned])
 
+  const { windowMode, popoverWidth, popoverHeight } = props.settings
+  // The size the window already has because the user dragged it there. Asking
+  // for it again would only make the window jump back under the tray icon.
+  const draggedTo = useRef("")
   useEffect(() => {
     if (!isTauri()) return
-    const [width, height] =
-      props.settings.windowMode === "compact" ? [720, 240] : [480, 580]
-    void invoke("resize_main_window", { width, height }).catch(() => {})
-  }, [props.settings.windowMode])
+    const compact = windowMode === "compact"
+    const [width, height] = compact ? [720, 240] : [popoverWidth, popoverHeight]
+    if (draggedTo.current === `${width}x${height}`) return
+    draggedTo.current = ""
+    void invoke("resize_main_window", { width, height, resizable: !compact }).catch(() => {})
+  }, [windowMode, popoverWidth, popoverHeight])
 
   function selectTab(next: Tab) {
+    if (next === "chat") setChatVisited(true)
     setTab(next)
     storage.set(TAB_KEY, next)
   }
@@ -168,6 +171,7 @@ export function TabbedPanel(props: Props) {
     let cancelled = false
     let visibilityRevision = 0
     const unlisteners: (() => void)[] = []
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined
     const reconcileVisibility = () => {
       const revision = ++visibilityRevision
       void invoke<boolean>("is_main_window_visible")
@@ -197,6 +201,15 @@ export function TabbedPanel(props: Props) {
           setPopoverVisible(false)
         }),
         listen("sayknow:visibility-change", reconcileVisibility),
+        listen<[number, number]>("sayknow:resized", ({ payload }) => {
+          // Fires for every step of a drag; only where it stops is kept.
+          clearTimeout(resizeTimer)
+          resizeTimer = setTimeout(() => {
+            const [width, height] = payload.map(Math.round)
+            draggedTo.current = `${width}x${height}`
+            props.update({ popoverWidth: width, popoverHeight: height })
+          }, 200)
+        }),
         listen<string>("sayknow:shortcut", (event) => {
           const target = event.payload
           if (!isShortcutTarget(target)) return
@@ -221,9 +234,10 @@ export function TabbedPanel(props: Props) {
     })
     return () => {
       cancelled = true
+      clearTimeout(resizeTimer)
       for (const un of unlisteners) un()
     }
-    // goTo only touches state setters and storage.
+    // goTo only touches state setters and storage; update never changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -232,7 +246,12 @@ export function TabbedPanel(props: Props) {
     "app.tab.chat": () => selectTab("chat"),
     "app.tab.clipboard": () => selectTab("clipboard"),
     "app.tab.tools": () => selectTab("tools"),
-    "app.history": () => setHistoryOpen((open) => !open),
+    // History lives on the translate page; the shortcut takes you there.
+    "app.history": () => {
+      if (tabRef.current === "translate") return setHistoryOpen((open) => !open)
+      selectTab("translate")
+      setHistoryOpen(true)
+    },
     "app.pin": () => props.update({ pinned: !props.settings.pinned }),
     "app.compact": () =>
       props.update({
@@ -274,7 +293,7 @@ export function TabbedPanel(props: Props) {
         data-tauri-drag-region
       >
         {/* The tabs give way before the controls do. In locales whose labels
-            do not fit the 480px popover (es, de, vi), the inactive tabs fold
+            do not fit the 480px popover (es, fr, de), the inactive tabs fold
             to their icon and keep the label as their accessible name, so the
             active one still reads in full and settings stays on screen. */}
         <div ref={tabsRef} className="relative flex min-w-0 items-center gap-0.5">
@@ -292,6 +311,7 @@ export function TabbedPanel(props: Props) {
         />
         <TabButton
           active={tab === "chat"}
+          busy={chatBusy}
           icon={props.settings.chatMode === "coding" ? Terminal : MessageSquare}
           label={t("tab.chat")}
           hint={tabHint("app.tab.chat")}
@@ -365,17 +385,6 @@ export function TabbedPanel(props: Props) {
               b={<Pin className="h-3.5 w-3.5 fill-current" />}
             />
           </Button>
-          <HistoryMenu
-            entries={historyEntries}
-            onRestore={restoreHistory}
-            onRemove={removeHistory}
-            onTogglePin={toggleHistoryPin}
-            onClear={clearHistory}
-            uiLocale={props.settings.uiLocale}
-            open={historyOpen}
-            onOpenChange={setHistoryOpen}
-            shortcutHint={tabHint("app.history")}
-          />
           <QuickMenu settings={props.settings} update={props.update} />
         </div>
       </div>
@@ -389,6 +398,20 @@ export function TabbedPanel(props: Props) {
             </div>
           }
         >
+          {chatVisited && (
+            <div
+              className={cn("h-full", tab !== "chat" && "hidden")}
+              aria-hidden={tab !== "chat" || undefined}
+            >
+              <ChatPanel
+                settings={props.settings}
+                update={props.update}
+                providerConnected={props.providerConnected ?? true}
+                active={tab === "chat"}
+                onBusyChange={setChatBusy}
+              />
+            </div>
+          )}
           {tab === "translate" ? (
             <TranslatePanel
               {...props}
@@ -396,12 +419,10 @@ export function TabbedPanel(props: Props) {
               injectedInput={pendingTranslateInput ?? undefined}
               autofillRequest={autofillRequest}
               onAutofillHandled={() => setAutofillRequest(null)}
-            />
-          ) : tab === "chat" ? (
-            <ChatPanel
-              settings={props.settings}
-              update={props.update}
-              providerConnected={props.providerConnected ?? true}
+              historyOpen={historyOpen}
+              onHistoryOpenChange={setHistoryOpen}
+              onRestoreHistory={restoreHistory}
+              historyHint={tabHint("app.history")}
             />
           ) : tab === "clipboard" ? (
             <ClipboardPanel
@@ -410,9 +431,9 @@ export function TabbedPanel(props: Props) {
               composeRequest={composeRequest}
               onComposeHandled={() => setComposeRequest(null)}
             />
-          ) : (
+          ) : tab === "tools" ? (
             <ToolsPanel settings={props.settings} active={popoverVisible && tab === "tools"} />
-          )}
+          ) : null}
         </Suspense>
       </div>
     </div>
@@ -421,12 +442,14 @@ export function TabbedPanel(props: Props) {
 
 function TabButton({
   active,
+  busy = false,
   icon: Icon,
   label,
   hint,
   onClick,
 }: {
   active: boolean
+  busy?: boolean
   icon: typeof MessageSquare
   label: string
   hint: string
@@ -448,6 +471,12 @@ function TabButton({
     >
       <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
       <span className={cn(!active && "in-data-[tabs-fit=icons]:sr-only")}>{label}</span>
+      {busy && !active && (
+        <span
+          aria-hidden="true"
+          className="absolute right-1 top-1 size-1.5 rounded-full bg-primary animate-pulse motion-reduce:animate-none"
+        />
+      )}
     </button>
   )
 }

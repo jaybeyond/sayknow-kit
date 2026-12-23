@@ -6,16 +6,19 @@ import { matchesCombo, shortcut } from "@/lib/shortcuts"
 export type ShortcutHandler = (e: KeyboardEvent) => boolean | void
 
 /**
- * Bind in-app shortcuts by id while the calling component is mounted. Only
- * the active panel is mounted, so tab-specific ids never fire in another tab.
+ * Bind in-app shortcuts by id while the calling component is mounted and enabled.
  * A key a focused field already handled (defaultPrevented) is left alone.
  */
-export function useShortcuts(bindings: Record<string, ShortcutHandler | undefined>): void {
+export function useShortcuts(
+  bindings: Record<string, ShortcutHandler | undefined>,
+  enabled = true,
+): void {
   const ref = useRef(bindings)
   useEffect(() => {
     ref.current = bindings
   })
   useEffect(() => {
+    if (!enabled) return
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.isComposing) return
       for (const [id, handler] of Object.entries(ref.current)) {
@@ -30,5 +33,5 @@ export function useShortcuts(bindings: Record<string, ShortcutHandler | undefine
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [])
+  }, [enabled])
 }
