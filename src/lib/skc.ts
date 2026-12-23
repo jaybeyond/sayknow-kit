@@ -625,6 +625,12 @@ export async function listenSkcEvents(handlers: {
   }
 }
 
+/**
+ * Sessions run by the app itself (scheduled bot runs). Their updates and
+ * permission requests are handled by their runner, never by the chat panel.
+ */
+export const backgroundSkcSessions = new Set<string>()
+
 /** Order for well-known skc providers; the rest follow alphabetically. */
 export const SKC_PROVIDER_ORDER = [
   "anthropic",

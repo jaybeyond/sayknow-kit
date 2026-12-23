@@ -217,6 +217,11 @@ export type ChatOptions = {
    * reports it; the rest never call this.
    */
   onTool?: (tool: { callId: string; name: string; completed: boolean }) => void
+  /**
+   * False refuses every local tool Cursor's agent asks for (files, shell,
+   * fetch), for runs nobody watches. Other providers run no local tools.
+   */
+  localTools?: boolean
 }
 
 export type ChatUsage = {
@@ -243,6 +248,7 @@ export async function chat(opts: ChatOptions): Promise<ChatResult> {
       signal: opts.signal,
       onDelta: opts.onDelta,
       onTool: opts.onTool,
+      localTools: opts.localTools,
     })
     return {
       content: result.content,
@@ -318,16 +324,27 @@ async function completeOpenAI(
 
   if (!res.ok) {
     const text = await res.text().catch(() => "")
+    if (import.meta.env.VITE_CHAT_PROBE === "1") console.info("[chat-probe]", res.status)
     throw new HttpStatusError(
       res.status,
       `${res.status}: ${text.slice(0, 200) || res.statusText}`,
     )
   }
 
-  const data = (await res.json()) as {
-    choices?: { message?: { content?: string } }[]
+  const data = (await res.json().catch((error: unknown) => {
+    if (import.meta.env.VITE_CHAT_PROBE === "1") console.info("[chat-probe]", "json_error")
+    throw error
+  })) as {
+    choices?: { message?: { content?: string }; finish_reason?: unknown }[]
     model?: string
     usage?: ChatUsage
+  }
+  if (import.meta.env.VITE_CHAT_PROBE === "1") {
+    // Never forward arbitrary provider values or response content to the log.
+    const reason = data?.choices?.[0]?.finish_reason
+    const known = ["stop", "length", "tool_calls", "function_call", "content_filter", "error"]
+    console.info("[chat-probe]", reason == null ? "missing" :
+      typeof reason === "string" && known.includes(reason) ? reason : "other")
   }
   const content = data.choices?.[0]?.message?.content
   if (!content) throw new Error("Empty response from model")

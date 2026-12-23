@@ -35,6 +35,8 @@ export type CursorChatRequest = {
   onDelta?: (text: string) => void
   /** Called when the agent starts or finishes a tool call. */
   onTool?: (tool: { callId: string; name: string; completed: boolean }) => void
+  /** False refuses every local tool the agent asks for. */
+  localTools?: boolean
 }
 
 type CursorChatResponse = {
@@ -98,6 +100,7 @@ export async function chatCursor(request: CursorChatRequest): Promise<OAuthChatR
         access_token: request.accessToken,
         model: request.model,
         messages: request.messages.map((m) => ({ role: m.role, content: m.content })),
+        local_tools: request.localTools !== false,
       },
     })
 

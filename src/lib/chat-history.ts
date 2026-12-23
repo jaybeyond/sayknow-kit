@@ -11,6 +11,34 @@ export type ChatToolDiff = {
   newText: string
 }
 
+export type ChatSubagentStatus =
+  | "pending"
+  | "queued"
+  | "running"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "aborted"
+  | "cancelled"
+
+export type ChatSubagentRecord = {
+  id: string
+  agent: string
+  label?: string
+  status: ChatSubagentStatus
+  description?: string
+  currentTool?: string
+  currentToolArgs?: string
+  lastIntent?: string
+  recentTools?: string[]
+  toolCount?: number
+  durationMs?: number
+  model?: string
+  retryMessage?: string
+  errorText?: string
+  children?: ChatSubagentRecord[]
+}
+
 export type ChatToolRecord = {
   id: string
   title: string
@@ -19,6 +47,19 @@ export type ChatToolRecord = {
   locations?: AcpToolLocation[]
   diffs?: ChatToolDiff[]
   output?: string
+  subagents?: ChatSubagentRecord[]
+  /** When the step was first seen, and when it finished (completed or failed). */
+  startedAt?: number
+  endedAt?: number
+}
+
+export type ChatScheduledMark = {
+  scheduleId: string
+  /** `scheduleId:occurrenceTs`; at most one stored message per occurrence. */
+  occurrenceKey: string
+  outcome: "ok" | "failed"
+  /** Only the stable outcome code, so crash recovery can repeat the exact ack. */
+  reason?: string
 }
 
 export type ChatMsg = {
@@ -28,6 +69,10 @@ export type ChatMsg = {
   ts: number
   /** Model id that produced this assistant turn (assistant only). */
   model?: string
+  /** Do not replay answers based on external material into tool-enabled providers. */
+  researched?: boolean
+  /** Delivered by a scheduled run, not in reply to the preceding user turn. */
+  scheduled?: ChatScheduledMark
   /** Attached images (user turns). Stored downscaled; see chat-image.ts. */
   images?: ChatImage[]
   /** Attached files (user turns). Text payloads may be shed under quota pressure. */
@@ -69,25 +114,57 @@ function truncateText(text: string | undefined, max: number): string | undefined
   return text.length > max ? text.slice(0, max - 1) + "…" : text
 }
 
+function compactSubagents(
+  subagents: ChatSubagentRecord[] | undefined,
+  depth = 0,
+): ChatSubagentRecord[] | undefined {
+  if (!subagents || subagents.length === 0 || depth > 2) return undefined
+  return subagents.slice(0, 20).map((s) => ({
+    id: s.id,
+    agent: s.agent,
+    ...(s.label ? { label: truncateText(s.label, 80) } : {}),
+    status: s.status,
+    ...(s.description ? { description: truncateText(s.description, 240) } : {}),
+    ...(s.currentTool ? { currentTool: truncateText(s.currentTool, 80) } : {}),
+    ...(s.currentToolArgs ? { currentToolArgs: truncateText(s.currentToolArgs, 160) } : {}),
+    ...(s.lastIntent ? { lastIntent: truncateText(s.lastIntent, 200) } : {}),
+    ...(s.recentTools?.length
+      ? { recentTools: s.recentTools.slice(-4).map((t) => truncateText(t, 120) ?? "") }
+      : {}),
+    ...(typeof s.toolCount === "number" ? { toolCount: s.toolCount } : {}),
+    ...(typeof s.durationMs === "number" ? { durationMs: s.durationMs } : {}),
+    ...(s.model ? { model: truncateText(s.model, 80) } : {}),
+    ...(s.retryMessage ? { retryMessage: truncateText(s.retryMessage, 160) } : {}),
+    ...(s.errorText ? { errorText: truncateText(s.errorText, 240) } : {}),
+    ...(s.children?.length ? { children: compactSubagents(s.children, depth + 1) } : {}),
+  }))
+}
+
 function compactTools(tools: ChatToolRecord[] | undefined): ChatToolRecord[] | undefined {
   if (!tools || tools.length === 0) return undefined
-  return tools.map((tool) => ({
-    id: tool.id,
-    title: tool.title,
-    kind: tool.kind,
-    status: tool.status,
-    ...(tool.locations?.length ? { locations: tool.locations } : {}),
-    ...(tool.diffs?.length
-      ? {
-          diffs: tool.diffs.map((d) => ({
-            path: d.path,
-            oldText: d.oldText === null ? null : (truncateText(d.oldText, MAX_STORED_DIFF_TEXT) ?? ""),
-            newText: truncateText(d.newText, MAX_STORED_DIFF_TEXT) ?? "",
-          })),
-        }
-      : {}),
-    ...(tool.output ? { output: truncateText(tool.output, MAX_STORED_TOOL_OUTPUT) } : {}),
-  }))
+  return tools.map((tool) => {
+    const subagents = compactSubagents(tool.subagents)
+    return {
+      id: tool.id,
+      title: tool.title,
+      kind: tool.kind,
+      status: tool.status,
+      ...(tool.locations?.length ? { locations: tool.locations } : {}),
+      ...(tool.diffs?.length
+        ? {
+            diffs: tool.diffs.map((d) => ({
+              path: d.path,
+              oldText: d.oldText === null ? null : (truncateText(d.oldText, MAX_STORED_DIFF_TEXT) ?? ""),
+              newText: truncateText(d.newText, MAX_STORED_DIFF_TEXT) ?? "",
+            })),
+          }
+        : {}),
+      ...(tool.output ? { output: truncateText(tool.output, MAX_STORED_TOOL_OUTPUT) } : {}),
+      ...(subagents?.length ? { subagents } : {}),
+      ...(tool.startedAt ? { startedAt: tool.startedAt } : {}),
+      ...(tool.endedAt ? { endedAt: tool.endedAt } : {}),
+    }
+  })
 }
 
 function genTitle(messages: ChatMsg[]): string {
@@ -133,7 +210,11 @@ function createConversationStore(keys: { listKey: string; currentKey: string }) 
    * Persist, shedding image payloads and tool logs oldest-first if the store overflows.
    */
   function writeAll(list: Conversation[]) {
-    const trimmed = list.slice(0, MAX_CONVS)
+    // The least recently used go first, however long ago the others were created.
+    const trimmed =
+      list.length > MAX_CONVS
+        ? [...list].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_CONVS)
+        : list
     if (storage.set(listKey, trimmed)) return
 
     const shed = trimmed.map((c) => ({ ...c, messages: c.messages.map((m) => ({ ...m })) }))
@@ -150,14 +231,14 @@ function createConversationStore(keys: { listKey: string; currentKey: string }) 
           )
           if (storage.set(listKey, shed)) return
         }
-        if (msg.tools?.some((t) => t.output || t.diffs?.length)) {
-          msg.tools = msg.tools.map((t) => ({ id: t.id, title: t.title, kind: t.kind, status: t.status }))
+        if (msg.tools?.some((t) => t.output || t.diffs?.length || t.subagents?.length)) {
+          msg.tools = msg.tools.map((t) => ({ id: t.id, title: t.title, kind: t.kind, status: t.status, startedAt: t.startedAt, endedAt: t.endedAt }))
           if (storage.set(listKey, shed)) return
         }
       }
     }
     for (let keep = shed.length - 1; keep > 0; keep--) {
-      if (storage.set(listKey, shed.slice(0, keep))) return
+      if (storage.set(listKey, order.slice(-keep).reverse())) return
     }
   }
 
@@ -285,7 +366,8 @@ function migrateLegacy(): void {
     createdAt: oldMsgs[0]?.ts ?? now,
     updatedAt: oldMsgs[oldMsgs.length - 1]?.ts ?? now,
   }
-  storage.set(conversations.listKey, [conv])
+  // The old copy stays until the new one is stored.
+  if (!storage.set(conversations.listKey, [conv])) return
   storage.set(conversations.currentKey, conv.id)
   storage.remove(LEGACY_HISTORY_KEY)
 }

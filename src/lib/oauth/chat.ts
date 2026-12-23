@@ -292,6 +292,7 @@ export async function oauthChat(request: OAuthChatRequest): Promise<OAuthChatRes
           signal: request.signal,
           onDelta: request.onDelta,
           onTool: request.onTool,
+          localTools: request.localTools,
         })
       } catch (error) {
         if (error instanceof CursorAuthRequired) {

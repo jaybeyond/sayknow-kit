@@ -35,6 +35,11 @@ export type OAuthChatRequest = {
    * alone and never calls this.
    */
   onTool?: (tool: { callId: string; name: string; completed: boolean }) => void
+  /**
+   * False refuses every local tool Cursor's agent asks for (files, shell,
+   * fetch), for runs nobody watches. Other providers run no local tools.
+   */
+  localTools?: boolean
 }
 
 export type OAuthChatResult = {

@@ -55,6 +55,7 @@ describe("chatCursor", () => {
     expect(request.model).toBe("composer-1")
     expect(request.messages).toEqual([{ role: "user", content: "question" }])
     expect(typeof request.request_id).toBe("string")
+    expect(request.local_tools).toBe(true)
   })
 
   it("reports streamed text in arrival order, ignoring other turns", async () => {
