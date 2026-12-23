@@ -72,6 +72,76 @@ describe("chat history with images", () => {
     expect(stored?.messages[2].images?.[0].data).toBe(big)
   })
 
+  it("drops the conversation used longest ago, not the one created first", async () => {
+    vi.stubGlobal("localStorage", limitedStorage(1_000_000))
+    const { conversations } = await import("./chat-history")
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_000)
+      const first = conversations.create()
+      vi.setSystemTime(2_000)
+      const second = conversations.create()
+      vi.setSystemTime(3_000)
+      conversations.appendMessage(first.id, { role: "user", content: "still in use" })
+      let n = 0
+      while (conversations.get(second.id) && n < 1_000) {
+        vi.setSystemTime(4_000 + n++)
+        conversations.create()
+      }
+      expect(n).toBeLessThan(1_000)
+      expect(conversations.get(first.id)?.messages).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("sheds a call's subagents before dropping any conversation", async () => {
+    vi.stubGlobal("localStorage", limitedStorage(1_600))
+    const { conversations } = await import("./chat-history")
+    const old = conversations.create()
+    conversations.appendMessage(old.id, {
+      role: "assistant",
+      content: "kept",
+      tools: [
+        { id: "t", title: "task", kind: "other", status: "completed", subagents: [{ id: "s", agent: "explore", status: "completed", errorText: big }] },
+      ],
+    })
+    const recent = conversations.create()
+    conversations.appendMessage(recent.id, { role: "user", content: "x".repeat(900) })
+    expect(conversations.get(old.id)?.messages[0].content).toBe("kept")
+    expect(conversations.get(old.id)?.messages[0].tools?.[0].subagents).toBeUndefined()
+  })
+
+  it("opens the most recent conversation after a delete, even once some were dropped for space", async () => {
+    vi.stubGlobal("localStorage", limitedStorage(1_600))
+    const { conversations } = await import("./chat-history")
+    vi.useFakeTimers()
+    try {
+      const ids: string[] = []
+      for (let i = 0; i < 4; i++) {
+        vi.setSystemTime(1_000 * (i + 1))
+        const conv = conversations.create()
+        ids.push(conv.id)
+        conversations.appendMessage(conv.id, { role: "user", content: "x".repeat(300) })
+      }
+      expect(conversations.get(ids[0])).toBeNull()
+      conversations.delete(ids[3])
+      expect(conversations.currentId()).toBe(ids[2])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps the old single history when it cannot be moved", async () => {
+    const old = JSON.stringify([{ id: "m", role: "user", content: "x".repeat(300), ts: 1 }])
+    const store = limitedStorage(old.length)
+    vi.stubGlobal("localStorage", store)
+    store.setItem("sayknow:chat-history", old)
+    const { conversations } = await import("./chat-history")
+    expect(conversations.list()).toEqual([])
+    expect(store.getItem("sayknow:chat-history")).toBe(old)
+  })
+
   it("resolves untitled and image-only conversations in the active UI locale", async () => {
     const { conversations, conversationTitle } = await import("./chat-history")
     const { translate } = await import("@/i18n")

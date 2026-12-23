@@ -11,10 +11,10 @@ export async function openExternal(url: string): Promise<void> {
     const { invoke } = await import("@tauri-apps/api/core")
     try {
       await invoke("open_external", { url })
-      return
     } catch (e) {
       console.error("open_external failed:", e)
     }
+    return
   }
   window.open(url, "_blank", "noopener,noreferrer")
 }
