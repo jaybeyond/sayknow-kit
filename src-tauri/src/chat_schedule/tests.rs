@@ -5,6 +5,9 @@ const MIN: u64 = 60_000;
 const OWNER: &str = "owner-a";
 const OTHER: &str = "owner-b";
 
+/// An absolute path on the platform under test; `/work/repo` is not one on Windows.
+const REPO: &str = if cfg!(windows) { r"C:\work\repo" } else { "/work/repo" };
+
 fn input(recurrence: Recurrence) -> CreateInput {
     CreateInput {
         mode: Mode::Chat,
@@ -93,7 +96,7 @@ fn create_validates_interval_and_inputs() {
     );
     coding.cwd = Some("relative/dir".into());
     assert!(ledger.create(coding.clone(), "b".into(), T0).is_err());
-    coding.cwd = Some("/work/repo".into());
+    coding.cwd = Some(REPO.into());
     assert!(ledger.create(coding, "b".into(), T0).is_ok());
     assert!(ledger
         .create(
@@ -152,7 +155,7 @@ fn executor_gate_refuses_claim_for_both_modes_without_touching_ledger() {
     let mut ledger = ledger_with(every(1));
     let mut coding = input(every(1));
     coding.mode = Mode::Coding;
-    coding.cwd = Some("/work/repo".into());
+    coding.cwd = Some(REPO.into());
     ledger.create(coding, "s2".into(), T0).unwrap();
     let before = ledger.clone();
     for id in ["s1", "s2"] {
@@ -775,7 +778,7 @@ fn seeded_both_modes() -> Ledger {
     let mut ledger = ledger_with(every(1));
     let mut coding = input(every(1));
     coding.mode = Mode::Coding;
-    coding.cwd = Some("/work/repo".into());
+    coding.cwd = Some(REPO.into());
     ledger.create(coding, "s2".into(), T0).unwrap();
     ledger
 }
