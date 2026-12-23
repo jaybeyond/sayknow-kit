@@ -23,9 +23,14 @@ mod oauth_callback;
 mod cursor;
 mod cursor_chat;
 mod skc;
+#[cfg(target_os = "macos")]
+mod acp_terminal;
 mod attachments;
 
 mod system_metrics;
+mod chat_links;
+mod chat_schedule;
+mod orca_terminal;
 mod system_monitor;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
@@ -48,13 +53,17 @@ use tauri_plugin_positioner::{Position, WindowExt};
 /// Global state shared between Rust handlers and JS via Tauri commands/events.
 struct AppState {
     pinned: AtomicBool,
-    /// The window's logical width, in points, as last requested.
+    /// The window's logical size, in points, as last requested or dragged to.
+    /// A small display may show it smaller (`fit_popover`); this stays the
+    /// size to go back to.
     ///
     /// `outer_size()` is not usable for this: right after a show, a hide, or a
     /// resize it can report a mix of logical and physical numbers, and every
     /// one of those moments is exactly when the popover is being placed.
     /// Tracking what we asked for removes the guesswork.
-    logical_width: Mutex<f64>,
+    wanted_size: Mutex<(f64, f64)>,
+    /// False in compact mode, whose size is fixed.
+    resizable: AtomicBool,
     /// True once the positioner plugin has cached the tray icon's geometry
     /// (set when the user first hovers / clicks the tray, or we feed it a
     /// synthetic event). `move_window(TrayCenter)` panics if this isn't set.
@@ -124,6 +133,80 @@ fn tray_anchored_origin(
     (x, ty + th as i32)
 }
 
+/// Whether the icon sits along the bottom of `monitor`, as on a Windows
+/// taskbar: the popover then opens above it.
+fn opens_above(tray: Rect, monitor: Rect) -> bool {
+    tray.1 + tray.3 as i32 / 2 > monitor.1 + monitor.3 as i32 / 2
+}
+
+/// The size the popover gets next to `tray` on `monitor`: the wanted one, or as
+/// much of it as fits. The chat's input is the bottom row, so a window taller
+/// than the display would hide the one thing it is for.
+fn fit_popover(wanted: (f64, f64), monitor: Rect, tray: Rect) -> (f64, f64) {
+    const MARGIN: f64 = 8.0;
+    let (_, my, mw, mh) = monitor;
+    let room = if opens_above(tray, monitor) {
+        tray.1 - my
+    } else {
+        my + mh as i32 - (tray.1 + tray.3 as i32)
+    };
+    (
+        wanted.0.min(f64::from(mw) - 2.0 * MARGIN).max(320.0),
+        wanted.1.min(f64::from(room) - MARGIN).max(200.0),
+    )
+}
+
+/// The popover's top edge for a window `height` tall.
+fn popover_top(tray: Rect, height: f64, monitor: Rect) -> i32 {
+    if opens_above(tray, monitor) {
+        tray.1 - height.round() as i32
+    } else {
+        tray.1 + tray.3 as i32
+    }
+}
+
+/// The size limits a popover of `size` gets. Compact is held at its size by equal
+/// ones; toggling `resizable` instead rebuilds the style mask, which takes focus off
+/// the webview. Neither may keep a small display from shrinking it.
+fn popover_limits(size: (f64, f64), resizable: bool) -> ((f64, f64), Option<(f64, f64)>) {
+    if resizable {
+        ((size.0.min(400.0), size.1.min(420.0)), None)
+    } else {
+        (size, Some(size))
+    }
+}
+
+fn set_popover_size(
+    win: &tauri::WebviewWindow,
+    size: (f64, f64),
+    resizable: bool,
+) -> tauri::Result<()> {
+    let logical = |(width, height)| tauri::LogicalSize::<f64>::new(width, height);
+    let (min, max) = popover_limits(size, resizable);
+    // The old maximum goes first, or the new minimum could exceed it.
+    win.set_max_size(None::<tauri::LogicalSize<f64>>)?;
+    win.set_min_size(Some(logical(min)))?;
+    win.set_max_size(max.map(logical))?;
+    win.set_size(logical(size))
+}
+
+/// Sizes the popover for the display it is about to open on; returns its origin.
+fn apply_fitted_size(
+    app: &AppHandle,
+    win: &tauri::WebviewWindow,
+    monitor: Rect,
+    tray: Rect,
+) -> (i32, i32) {
+    let wanted = *app.state::<AppState>().wanted_size.lock().unwrap();
+    let resizable = app.state::<AppState>().resizable.load(Ordering::Relaxed);
+    let (width, height) = fit_popover(wanted, monitor, tray);
+    if let Err(e) = set_popover_size(win, (width, height), resizable) {
+        log::warn!("popover: set_size failed: {e}");
+    }
+    let (x, _) = tray_anchored_origin(tray, width.round() as u32, monitor, 8);
+    (x, popover_top(tray, height, monitor))
+}
+
 /// Position the popover from the tray rect Tauri reports, rather than the one
 /// tauri-plugin-positioner caches.
 ///
@@ -134,12 +217,10 @@ fn tray_anchored_origin(
 /// last — which is what "the position keeps being wrong" looks like. Reading
 /// the rect and converting it with the display's real scale factor keeps both
 /// sides in physical pixels.
-/// `intended_logical_width` is for callers that just asked for a resize:
-/// `set_size` doesn't land before the next run-loop turn, so `outer_size()`
-/// still reports the old width and the window ends up centred for a size it no
-/// longer has. Passing the width we asked for avoids reading a value that
-/// hasn't been applied yet.
-fn position_under_tray(app: &AppHandle, intended_logical_width: Option<f64>) -> bool {
+/// The width comes from `wanted_size`, not the window: `set_size` doesn't land
+/// before the next run-loop turn, so `outer_size()` still reports the old width
+/// and the window ends up centred for a size it no longer has.
+fn position_under_tray(app: &AppHandle) -> bool {
     let Some(win) = app.get_webview_window("main") else {
         log::info!("place: no main window");
         return false;
@@ -148,10 +229,7 @@ fn position_under_tray(app: &AppHandle, intended_logical_width: Option<f64>) -> 
     let saved_anchor = *app.state::<AppState>().popover_anchor.lock().unwrap();
     #[cfg(target_os = "macos")]
     if let Some((anchor, monitor)) = saved_anchor {
-        let width = intended_logical_width.unwrap_or_else(|| {
-            *app.state::<AppState>().logical_width.lock().unwrap()
-        });
-        let (x, y) = tray_anchored_origin(anchor, width.round() as u32, monitor, 8);
+        let (x, y) = apply_fitted_size(app, &win, monitor, anchor);
         log::info!("place(click): anchor={anchor:?} monitor={monitor:?} -> ({x},{y})");
         return win.set_position(tauri::LogicalPosition::new(x as f64, y as f64)).is_ok();
     }
@@ -226,30 +304,23 @@ fn position_under_tray(app: &AppHandle, intended_logical_width: Option<f64>) -> 
     let ts = rect.size.to_logical::<f64>(scale);
     let mrect = rects[index];
 
-    let logical_w = intended_logical_width.unwrap_or_else(|| {
-        app.state::<AppState>()
-            .logical_width
-            .lock()
-            .map(|w| *w)
-            .unwrap_or(480.0)
-    });
-    let (x, y) = tray_anchored_origin(
+    let (x, y) = apply_fitted_size(
+        app,
+        &win,
+        mrect,
         (
             tp.x.round() as i32,
             tp.y.round() as i32,
             ts.width.round() as u32,
             ts.height.round() as u32,
         ),
-        logical_w.round() as u32,
-        mrect,
-        8,
     );
     // Multi-monitor placement can only be diagnosed from the numbers the app
     // actually saw; a screenshot of the result doesn't say which display or
     // scale factor it worked from.
     log::info!(
         "place(pt): tray_raw={:?} scale={} tray=({:.0},{:.0},{:.0},{:.0}) \
-monitor#{}=({},{},{},{}) win_w={} -> ({},{})",
+monitor#{}=({},{},{},{}) -> ({},{})",
         rect.position,
         scale,
         tp.x,
@@ -261,7 +332,6 @@ monitor#{}=({},{},{},{}) win_w={} -> ({},{})",
         mrect.1,
         mrect.2,
         mrect.3,
-        logical_w,
         x,
         y
     );
@@ -279,13 +349,9 @@ monitor#{}=({},{},{},{}) win_w={} -> ({},{})",
 }
 
 fn safe_move_to_tray(app: &AppHandle) {
-    safe_move_to_tray_sized(app, None)
-}
-
-fn safe_move_to_tray_sized(app: &AppHandle, intended_logical_width: Option<f64>) {
     // Our own placement is already clamped to the menu bar's display, so it
     // needs no rescue pass.
-    if position_under_tray(app, intended_logical_width) {
+    if position_under_tray(app) {
         return;
     }
     let state = app.state::<AppState>();
@@ -527,6 +593,46 @@ fn delete_api_key() -> Result<(), String> {
     }
 }
 
+fn send_chat_notification(app: &AppHandle, title: &str) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification()
+        .builder()
+        .title(title)
+        .show()
+        .map_err(|_| "notification failed".to_string())
+}
+
+#[tauri::command]
+fn chat_request_notification_permission(app: AppHandle) -> Result<bool, String> {
+    use tauri_plugin_notification::NotificationExt;
+    // Desktop plugin 2.4 always returns Granted; this is not proof of OS delivery.
+    app.notification()
+        .request_permission()
+        .map(|state| matches!(state, tauri::plugin::PermissionState::Granted))
+        .map_err(|_| "notification permission unavailable".into())
+}
+
+#[tauri::command]
+async fn chat_notify_message(
+    app: AppHandle,
+    message_id: String,
+    title: String,
+) -> Result<&'static str, String> {
+    if title.trim().is_empty() || title.chars().count() > 80 || title.chars().any(char::is_control) {
+        return Err("invalid notification title".into());
+    }
+    if !chat_schedule::record_notification(&app, &message_id)? {
+        return Ok("deduped");
+    }
+    match send_chat_notification(&app, &title) {
+        Ok(()) => Ok("shown"),
+        Err(_) => {
+            log::warn!("chat schedule: notify(error)");
+            Ok("error")
+        }
+    }
+}
+
 #[tauri::command]
 fn hide_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
@@ -564,20 +670,81 @@ fn set_pinned(app: AppHandle, pinned: bool) {
 }
 
 #[tauri::command]
-fn resize_main_window(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
-    if let Ok(mut w) = app.state::<AppState>().logical_width.lock() {
-        *w = width;
-    }
+fn resize_main_window(
+    app: AppHandle,
+    width: f64,
+    height: f64,
+    resizable: bool,
+) -> Result<(), String> {
+    *app.state::<AppState>().wanted_size.lock().unwrap() = (width, height);
+    app.state::<AppState>().resizable.store(resizable, Ordering::Relaxed);
     if let Some(win) = app.get_webview_window("main") {
-        win.set_size(tauri::LogicalSize::new(width, height))
-            .map_err(|e| e.to_string())?;
+        set_popover_size(&win, (width, height), resizable).map_err(|e| e.to_string())?;
         refresh_window_shadow(&win);
     }
     // Re-anchor under the tray after resize so a smaller window doesn't end
-    // up half-offscreen. The width we just asked for is passed through, since
-    // the window itself won't report it until the next run-loop turn.
-    safe_move_to_tray_sized(&app, Some(width));
+    // up half-offscreen.
+    safe_move_to_tray(&app);
     Ok(())
+}
+
+/// Swap the popover's backing between the blurred window material and macOS's
+/// own Liquid Glass, for the "clear" look. Before macOS 26 there is no such
+/// glass and the material stays.
+#[tauri::command]
+fn set_window_glass(app: AppHandle, clear: bool) {
+    #[cfg(target_os = "macos")]
+    if let Some(win) = app.get_webview_window("main") {
+        set_liquid_glass(&win, clear);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, clear);
+}
+
+#[cfg(target_os = "macos")]
+fn set_liquid_glass(win: &tauri::WebviewWindow, on: bool) {
+    use objc2::runtime::{AnyClass, NSObjectProtocol};
+    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{
+        NSAutoresizingMaskOptions, NSGlassEffectView, NSWindow, NSWindowOrderingMode,
+    };
+
+    let (Some(mtm), Ok(ptr)) = (MainThreadMarker::new(), win.ns_window()) else {
+        return;
+    };
+    let (Some(glass_class), Some(material_class)) = (
+        AnyClass::get(c"NSGlassEffectView"),
+        AnyClass::get(c"NSVisualEffectView"),
+    ) else {
+        return;
+    };
+    if ptr.is_null() {
+        return;
+    }
+    let window = unsafe { &*(ptr as *const NSWindow) };
+    let Some(content) = window.contentView() else {
+        return;
+    };
+    let mut has_glass = false;
+    for view in content.subviews().iter() {
+        if view.isKindOfClass(glass_class) {
+            has_glass = true;
+            view.setHidden(!on);
+        } else if view.isKindOfClass(material_class) {
+            view.setHidden(on);
+        }
+    }
+    if on && !has_glass {
+        let glass = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm), content.bounds());
+        // The card's own radius, as windowEffects gives the material.
+        glass.setCornerRadius(16.0);
+        glass.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        content.addSubview_positioned_relativeTo(&glass, NSWindowOrderingMode::Below, None);
+    }
+    refresh_window_shadow(win);
 }
 
 /// Update the tray icon's hover tooltip. Same rationale as the quit label:
@@ -967,6 +1134,24 @@ fn refresh_window_shadow(win: &tauri::WebviewWindow) {
 
 #[cfg(not(target_os = "macos"))]
 fn refresh_window_shadow(_win: &tauri::WebviewWindow) {}
+
+/// Whether the user is dragging an edge, as opposed to a resize of our own
+/// (compact mode, fitting a small display), which must not be remembered.
+#[cfg(target_os = "macos")]
+fn is_user_resizing(win: &tauri::WebviewWindow) -> bool {
+    use objc2_app_kit::NSWindow;
+    match win.ns_window() {
+        Ok(ptr) if !ptr.is_null() => unsafe { (*(ptr as *const NSWindow)).inLiveResize() },
+        _ => false,
+    }
+}
+
+// ponytail: off macOS a drag is not told apart, so it lasts until the popover
+// is placed again; hook WM_ENTERSIZEMOVE if Windows should remember it.
+#[cfg(not(target_os = "macos"))]
+fn is_user_resizing(_win: &tauri::WebviewWindow) -> bool {
+    false
+}
 
 #[cfg(not(target_os = "macos"))]
 fn reassert_window_transparency(_win: &tauri::WebviewWindow) {}
@@ -1495,7 +1680,8 @@ pub fn run() {
         .manage(AppState {
             pinned: AtomicBool::new(false),
             tray_positioned: AtomicBool::new(false),
-            logical_width: Mutex::new(480.0),
+            wanted_size: Mutex::new((480.0, 580.0)),
+            resizable: AtomicBool::new(true),
             shown_at: AtomicI64::new(0),
             popover_open: AtomicBool::new(false),
             dialog_open: AtomicBool::new(false),
@@ -1549,8 +1735,11 @@ pub fn run() {
             is_main_window_visible,
             set_pinned,
             resize_main_window,
+            set_window_glass,
             open_settings,
             open_external,
+            chat_links::chat_paths_resolve,
+            chat_links::chat_path_open,
             quit_app,
             set_tray_tooltip,
             set_tray_quit_label,
@@ -1591,6 +1780,24 @@ pub fn run() {
             speed_test::run_speed_test,
             speed_test::cancel_speed_test,
             system_monitor::set_system_monitor_config,
+            chat_notify_message,
+            chat_request_notification_permission,
+            chat_schedule::chat_schedule_create,
+            orca_terminal::orca_terminal_list,
+            orca_terminal::orca_terminal_screen,
+            chat_schedule::chat_schedule_list,
+            chat_schedule::chat_schedule_cancel,
+            chat_schedule::chat_schedule_delete,
+            chat_schedule::chat_schedule_clear_finished,
+            chat_schedule::chat_schedule_resume,
+            chat_schedule::chat_schedule_cancel_for_conversation,
+            chat_schedule::chat_schedule_mark_missing,
+            chat_schedule::chat_schedule_due,
+            chat_schedule::chat_schedule_reconcile,
+            chat_schedule::chat_schedule_claim,
+            chat_schedule::chat_schedule_check_lease,
+            chat_schedule::chat_schedule_ack,
+            chat_schedule::chat_schedule_release,
         ])
         .setup(|app| {
             eprintln!("[sayknow] setup hook entered");
@@ -1739,6 +1946,7 @@ pub fn run() {
             // Menu bar readout and system alerts. Idle until the user turns
             // one of them on.
             system_monitor::spawn(app.handle().clone());
+            chat_schedule::start(app.handle().clone());
 
             // The popover opens on whichever desktop the user is on, instead
             // of switching the display to the one it was last shown on.
@@ -1754,6 +1962,14 @@ pub fn run() {
                 let app_handle_for_blur = app.handle().clone();
                 win.on_window_event(move |event| {
                     match event {
+                        // Closing the popover must not destroy the main webview.
+                        // Explicit Quit uses app.exit rather than this event.
+                        tauri::WindowEvent::CloseRequested { api, .. } => {
+                            api.prevent_close();
+                            if hide_window(app_handle_for_blur.clone()).is_err() {
+                                log::warn!("popover: hide on close failed");
+                            }
+                        }
                         // WindowServer restored us after a desktop reveal or a
                         // Space switch. It hands the window back opaque and
                         // the webview does not repaint, so the popover shows
@@ -1764,8 +1980,19 @@ pub fn run() {
                         // Any size change reshapes the window; a shadow kept
                         // from the previous rectangle draws a black line along
                         // the old edge until it is recomputed.
-                        tauri::WindowEvent::Resized(_) => {
+                        tauri::WindowEvent::Resized(size) => {
                             refresh_window_shadow(&win_clone);
+                            if is_user_resizing(&win_clone) {
+                                let scale = win_clone.scale_factor().unwrap_or(1.0);
+                                let size = size.to_logical::<f64>(scale);
+                                *app_handle_for_blur
+                                    .state::<AppState>()
+                                    .wanted_size
+                                    .lock()
+                                    .unwrap() = (size.width, size.height);
+                                let _ = app_handle_for_blur
+                                    .emit("sayknow:resized", (size.width, size.height));
+                            }
                         }
                         tauri::WindowEvent::Focused(false) => {
                             let app = app_handle_for_blur.clone();
@@ -1893,6 +2120,42 @@ mod window_placement_tests {
 
     fn win_at(x: i32, y: i32) -> Rect {
         (x, y, NORMAL_W, 580)
+    }
+
+    #[test]
+    fn popover_fits_the_display_it_opens_on() {
+        const MENU: Rect = (700, 0, 30, 25);
+        let display = (0, 0, 1440, 900);
+        assert_eq!(crate::fit_popover((480.0, 580.0), display, MENU), (480.0, 580.0));
+        // Taller or wider than the display: the bottom row stays on screen.
+        assert_eq!(crate::fit_popover((860.0, 1200.0), display, MENU), (860.0, 867.0));
+        assert_eq!(crate::fit_popover((2000.0, 600.0), display, MENU), (1424.0, 600.0));
+        // A display above the primary one has negative coordinates.
+        assert_eq!(crate::fit_popover((480.0, 1200.0), (0, -1050, 1680, 1050), (0, -1050, 30, 25)), (480.0, 1017.0));
+    }
+
+    #[test]
+    fn the_limits_never_stop_the_popover_from_fitting() {
+        // 1920x1080 at 250%: 384 points above the taskbar, under the usual minimum.
+        let size = crate::fit_popover((480.0, 580.0), (0, 0, 768, 432), (700, 384, 24, 48));
+        assert_eq!(size, (480.0, 376.0));
+        assert_eq!(crate::popover_limits(size, true), ((400.0, 376.0), None));
+        // Compact on a display narrower than itself.
+        let size = crate::fit_popover((720.0, 240.0), (0, 0, 640, 480), (600, 0, 24, 24));
+        assert_eq!(size, (624.0, 240.0));
+        assert_eq!(crate::popover_limits(size, false), (size, Some(size)));
+        assert_eq!(crate::popover_limits((860.0, 900.0), true), ((400.0, 420.0), None));
+    }
+
+    #[test]
+    fn a_bottom_taskbar_opens_the_popover_above_the_icon() {
+        let display = (0, 0, 1920, 1080);
+        let tray: Rect = (1700, 1032, 24, 48);
+        assert_eq!(crate::fit_popover((480.0, 580.0), display, tray), (480.0, 580.0));
+        assert_eq!(crate::popover_top(tray, 580.0, display), 1032 - 580);
+        assert_eq!(crate::fit_popover((480.0, 1200.0), display, tray), (480.0, 1024.0));
+        assert_eq!(crate::popover_top(tray, 1024.0, display), 8);
+        assert_eq!(crate::popover_top((700, 0, 30, 25), 580.0, display), 25);
     }
 
     #[test]

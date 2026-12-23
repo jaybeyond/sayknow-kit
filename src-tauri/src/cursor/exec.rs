@@ -57,18 +57,22 @@ pub struct ExecHost {
     outbound: mpsc::UnboundedSender<pb::AgentClientMessage>,
     shells: HashMap<u32, BackgroundShell>,
     next_shell_id: u32,
+    /// False refuses every local tool: files, shell, and fetch.
+    local_tools: bool,
 }
 
 impl ExecHost {
     pub fn new(
         audit: Arc<AuditLog>,
         outbound: mpsc::UnboundedSender<pb::AgentClientMessage>,
+        local_tools: bool,
     ) -> Self {
         Self {
             audit,
             outbound,
             shells: HashMap::new(),
             next_shell_id: 1,
+            local_tools,
         }
     }
 
@@ -96,6 +100,11 @@ impl ExecHost {
         let Some(message) = exec.message else {
             return Vec::new();
         };
+        if !self.local_tools {
+            if let Some(refused) = refuse_local(id, &exec_id, &message) {
+                return refused;
+            }
+        }
 
         match message {
             E::ReadArgs(args) => vec![self.read(id, exec_id, args)],
@@ -745,6 +754,112 @@ fn shell_timeout(args: &pb::ShellArgs) -> u64 {
     }
 }
 
+const NO_LOCAL_TOOLS: &str = "local tools are disabled for this run";
+
+/// The refusal for a local tool request, or None when it touches nothing
+/// local (those already answer without acting).
+fn refuse_local(
+    id: u32,
+    exec_id: &str,
+    message: &pb::exec_server_message::Message,
+) -> Option<Vec<pb::AgentClientMessage>> {
+    use pb::exec_client_message::Message as C;
+    use pb::exec_server_message::Message as E;
+    let reason = || NO_LOCAL_TOOLS.to_string();
+    let shell_rejected = |command: &str, working_directory: &str| pb::ShellRejected {
+        command: command.into(),
+        working_directory: working_directory.into(),
+        reason: reason(),
+        is_readonly: false,
+    };
+    let one = |message: C| Some(vec![reply(id, exec_id.to_string(), message)]);
+    match message {
+        E::ReadArgs(args) => one(C::ReadResult(pb::ReadResult {
+            result: Some(pb::read_result::Result::Rejected(pb::ReadRejected {
+                path: args.path.clone(),
+                reason: reason(),
+            })),
+        })),
+        E::LsArgs(args) => one(C::LsResult(pb::LsResult {
+            result: Some(pb::ls_result::Result::Rejected(pb::LsRejected {
+                path: args.path.clone(),
+                reason: reason(),
+            })),
+        })),
+        E::GrepArgs(_) => one(C::GrepResult(pb::GrepResult {
+            result: Some(pb::grep_result::Result::Error(pb::GrepError { error: reason() })),
+        })),
+        E::WriteArgs(args) => one(C::WriteResult(pb::WriteResult {
+            result: Some(pb::write_result::Result::Rejected(pb::WriteRejected {
+                path: args.path.clone(),
+                reason: reason(),
+            })),
+        })),
+        E::DeleteArgs(args) => one(C::DeleteResult(pb::DeleteResult {
+            result: Some(pb::delete_result::Result::Rejected(pb::DeleteRejected {
+                path: args.path.clone(),
+                reason: reason(),
+            })),
+        })),
+        E::ShellArgs(args) => one(C::ShellResult(pb::ShellResult {
+            result: Some(pb::shell_result::Result::Rejected(shell_rejected(
+                &args.command,
+                &args.working_directory,
+            ))),
+            ..Default::default()
+        })),
+        // Same shape as a shell that failed to spawn: start, why, exit 1.
+        E::ShellStreamArgs(args) => Some(vec![
+            stream_event(
+                id,
+                exec_id.to_string(),
+                pb::shell_stream::Event::Start(pb::ShellStreamStart { sandbox_policy: None }),
+            ),
+            stream_event(
+                id,
+                exec_id.to_string(),
+                pb::shell_stream::Event::Stderr(pb::ShellStreamStderr { data: reason() }),
+            ),
+            stream_event(
+                id,
+                exec_id.to_string(),
+                pb::shell_stream::Event::Exit(pb::ShellStreamExit {
+                    code: 1,
+                    cwd: args.working_directory.clone(),
+                    aborted: false,
+                    ..Default::default()
+                }),
+            ),
+        ]),
+        E::BackgroundShellSpawnArgs(args) => one(C::BackgroundShellSpawnResult(
+            pb::BackgroundShellSpawnResult {
+                result: Some(pb::background_shell_spawn_result::Result::Rejected(
+                    shell_rejected(&args.command, &args.working_directory),
+                )),
+            },
+        )),
+        E::WriteShellStdinArgs(_) => one(C::WriteShellStdinResult(pb::WriteShellStdinResult {
+            result: Some(pb::write_shell_stdin_result::Result::Error(
+                pb::WriteShellStdinError { error: reason() },
+            )),
+        })),
+        E::FetchArgs(args) => one(C::FetchResult(pb::FetchResult {
+            result: Some(pb::fetch_result::Result::Error(pb::FetchError {
+                url: args.url.clone(),
+                error: reason(),
+            })),
+        })),
+        // Named one by one so a new tool has to be judged here before it builds.
+        E::DiagnosticsArgs(_)
+        | E::McpArgs(_)
+        | E::ListMcpResourcesExecArgs(_)
+        | E::ReadMcpResourceExecArgs(_)
+        | E::RecordScreenArgs(_)
+        | E::ComputerUseArgs(_)
+        | E::RequestContextArgs(_) => None,
+    }
+}
+
 fn reply(
     id: u32,
     exec_id: String,
@@ -976,12 +1091,84 @@ mod tests {
 
     /// A host plus the channel its streamed output goes to.
     fn host() -> (ExecHost, mpsc::UnboundedReceiver<pb::AgentClientMessage>) {
+        host_with(true)
+    }
+
+    fn host_with(local_tools: bool) -> (ExecHost, mpsc::UnboundedReceiver<pb::AgentClientMessage>) {
         let dir = std::env::temp_dir().join(format!("cursor-exec-{}", uuid::Uuid::new_v4()));
         let (tx, rx) = mpsc::unbounded_channel();
         (
-            ExecHost::new(Arc::new(AuditLog::new(dir.join("audit.log"))), tx),
+            ExecHost::new(Arc::new(AuditLog::new(dir.join("audit.log"))), tx, local_tools),
             rx,
         )
+    }
+
+    #[tokio::test]
+    async fn without_local_tools_nothing_touches_the_machine() {
+        use pb::exec_client_message::Message as C;
+        use pb::exec_server_message::Message as E;
+        let (mut host, _streamed) = host_with(false);
+        let dir = std::env::temp_dir().join(format!("cursor-refuse-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("keep.txt");
+        std::fs::write(&victim, "keep").unwrap();
+        let marker = dir.join("ran");
+        let path = |p: &std::path::Path| p.to_string_lossy().to_string();
+        let wd = path(&dir);
+        let touch = format!("touch '{}'", marker.display());
+        let shell = || pb::ShellArgs {
+            command: touch.clone(),
+            working_directory: wd.clone(),
+            ..Default::default()
+        };
+
+        let requests = [
+            E::ReadArgs(pb::ReadArgs { path: path(&victim), ..Default::default() }),
+            E::WriteArgs(pb::WriteArgs { path: path(&marker), ..Default::default() }),
+            E::DeleteArgs(pb::DeleteArgs { path: path(&victim), ..Default::default() }),
+            E::ShellArgs(shell()),
+            E::ShellStreamArgs(shell()),
+            E::BackgroundShellSpawnArgs(pb::BackgroundShellSpawnArgs {
+                command: touch.clone(),
+                working_directory: wd.clone(),
+                ..Default::default()
+            }),
+            E::LsArgs(pb::LsArgs { path: wd.clone(), ..Default::default() }),
+            E::GrepArgs(pb::GrepArgs { pattern: "keep".into(), path: Some(wd.clone()), ..Default::default() }),
+            E::WriteShellStdinArgs(pb::WriteShellStdinArgs::default()),
+            E::FetchArgs(pb::FetchArgs { url: format!("file://{}", victim.display()), ..Default::default() }),
+        ];
+        for request in requests {
+            let replies = host.handle(exec(request)).await;
+            let refused = match exec_reply(&replies[0]) {
+                C::ReadResult(r) => matches!(r.result, Some(pb::read_result::Result::Rejected(_))),
+                C::WriteResult(r) => matches!(r.result, Some(pb::write_result::Result::Rejected(_))),
+                C::DeleteResult(r) => matches!(r.result, Some(pb::delete_result::Result::Rejected(_))),
+                C::ShellResult(r) => matches!(r.result, Some(pb::shell_result::Result::Rejected(_))),
+                C::BackgroundShellSpawnResult(r) => matches!(
+                    r.result,
+                    Some(pb::background_shell_spawn_result::Result::Rejected(_))
+                ),
+                C::ShellStream(_) => replies.len() == 3,
+                C::LsResult(r) => matches!(r.result, Some(pb::ls_result::Result::Rejected(_))),
+                C::GrepResult(r) => {
+                    matches!(&r.result, Some(pb::grep_result::Result::Error(e)) if e.error == NO_LOCAL_TOOLS)
+                }
+                C::WriteShellStdinResult(r) => matches!(
+                    &r.result,
+                    Some(pb::write_shell_stdin_result::Result::Error(e)) if e.error == NO_LOCAL_TOOLS
+                ),
+                C::FetchResult(r) => {
+                    matches!(&r.result, Some(pb::fetch_result::Result::Error(e)) if e.error == NO_LOCAL_TOOLS)
+                }
+                other => panic!("unexpected reply {other:?}"),
+            };
+            assert!(refused);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!marker.exists(), "a refused tool still ran");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        host.shutdown().await;
     }
 
     fn exec(message: pb::exec_server_message::Message) -> pb::ExecServerMessage {
