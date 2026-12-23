@@ -6,5 +6,7 @@
   <true/>
   <key>NSQuitAlwaysKeepsWindows</key>
   <false/>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>SayKnow Kit's agent controls apps like Music and System Events when you ask it to.</string>
 </dict>
 </plist>

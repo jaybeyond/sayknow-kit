@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "SayKnow Kit",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "identifier": "com.sayknow.app",
   "build": {
     "frontendDist": "../dist",
@@ -18,15 +18,14 @@
         "width": 480,
         "height": 580,
         "minWidth": 320,
-        "maxWidth": 820,
         "minHeight": 200,
-        "maxHeight": 900,
-        "resizable": false,
+        "resizable": true,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
+        "backgroundThrottling": "disabled",
         "focus": true,
         "acceptFirstMouse": true,
         "shadow": true,
@@ -56,7 +55,8 @@
     ],
     "macOS": {
       "minimumSystemVersion": "11.0",
-      "infoPlist": "Info.plist"
+      "infoPlist": "Info.plist",
+      "entitlements": "Entitlements.plist"
     },
     "createUpdaterArtifacts": true
   },

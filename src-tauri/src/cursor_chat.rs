@@ -67,6 +67,13 @@ pub struct CursorChatRequest {
     pub access_token: String,
     pub model: String,
     pub messages: Vec<ChatMessage>,
+    /// False refuses every local tool the agent asks for (unattended runs).
+    #[serde(default = "local_tools_default")]
+    pub local_tools: bool,
+}
+
+fn local_tools_default() -> bool {
+    true
 }
 
 fn auth_error(message: impl std::fmt::Display) -> String {
@@ -205,7 +212,7 @@ async fn run_turn(
         format!("model={} messages={}", request.model, request.messages.len()),
     ));
     let (outbound_tx, mut outbound_rx) = tokio::sync::mpsc::unbounded_channel();
-    let mut exec_host = ExecHost::new(audit, outbound_tx);
+    let mut exec_host = ExecHost::new(audit, outbound_tx, request.local_tools);
 
     let mut connection = Connection::connect(CURSOR_HOST).await?;
     let (response, mut send) = connection

@@ -436,6 +436,10 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${{ needs.preflight.outputs.version }}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "SayKnow Kit"
           test "$(lipo -archs "$app/Contents/MacOS/sayknow")" = arm64
+          # Without both of these macOS refuses a command that controls another app, without asking.
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSAppleEventsUsageDescription' "$app/Contents/Info.plist")"
+          codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/entitlements.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.automation.apple-events' "$RUNNER_TEMP/entitlements.plist")" = true
           codesign -dv --verbose=4 "$app" 2> "$RUNNER_TEMP/codesign.txt"
           grep -q '^Signature=adhoc' "$RUNNER_TEMP/codesign.txt"
           grep -q '^TeamIdentifier=not set' "$RUNNER_TEMP/codesign.txt"

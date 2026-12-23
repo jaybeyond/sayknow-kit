@@ -21,7 +21,10 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufRead
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex};
 
-const INIT_TIMEOUT: Duration = Duration::from_secs(15);
+/// skc may be installed where macOS asks before letting an app read (an external
+/// disk, say), and that prompt holds the handshake until it is answered. A crashed
+/// skc fails the request at once; this only bounds the user's answer.
+const INIT_TIMEOUT: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 10 * 60 } else { 15 });
 const RPC_TIMEOUT: Duration = Duration::from_secs(45);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(4);
 /// `skc --list-models` resolves every provider's catalog (some over the
@@ -90,6 +93,8 @@ struct AcpConnection {
     next_id: AtomicU64,
     pending: StdMutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
     permissions: StdMutex<HashMap<String, PendingPermission>>,
+    #[cfg(target_os = "macos")]
+    terminals: crate::acp_terminal::Terminals,
     alive: AtomicBool,
 }
 
@@ -226,15 +231,66 @@ impl AcpConnection {
         if let Ok(mut perms) = self.permissions.lock() {
             perms.clear();
         }
+        #[cfg(target_os = "macos")]
+        self.terminals.kill_all();
     }
+}
+
+#[derive(Default)]
+struct Current {
+    conn: Option<Arc<AcpConnection>>,
+    /// Counts `disconnect` calls, so a start that was under way notices one.
+    ended: u64,
+    quitting: bool,
 }
 
 #[derive(Default)]
 pub struct SkcState {
     conn: AsyncMutex<Option<Arc<AcpConnection>>>,
+    /// The same connection from before its handshake on. `conn` is locked for as
+    /// long as that takes (minutes, when macOS is asking for a permission), so
+    /// whoever must not wait ends it through here.
+    current: StdMutex<Current>,
     oneshots: StdMutex<HashMap<String, u32>>,
     installing: AtomicBool,
     login: StdMutex<Option<LoginHandle>>,
+}
+
+impl SkcState {
+    /// Ends the connection, or the start of one, without waiting for it.
+    /// Returns whether it was still alive.
+    fn disconnect(&self, reason: &str, quitting: bool) -> bool {
+        let conn = {
+            let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+            current.ended += 1;
+            current.quitting |= quitting;
+            current.conn.take()
+        };
+        let Some(conn) = conn else { return false };
+        let was_alive = conn.alive.load(Ordering::Acquire);
+        conn.fail_all(reason);
+        was_alive
+    }
+
+    /// The token `register` needs. Taken before anything of skc is read or run.
+    fn begin_start(&self) -> Result<u64, String> {
+        let current = self.current.lock().map_err(|e| e.to_string())?;
+        if current.quitting {
+            return Err("app shutting down".into());
+        }
+        Ok(current.ended)
+    }
+
+    fn register(&self, start: u64, conn: &Arc<AcpConnection>) -> Result<(), String> {
+        let mut current = self.current.lock().map_err(|e| e.to_string())?;
+        if current.ended != start {
+            drop(current);
+            conn.fail_all("skc was restarted while starting");
+            return Err("skc was restarted while starting".into());
+        }
+        current.conn = Some(Arc::clone(conn));
+        Ok(())
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -302,7 +358,7 @@ fn format_rpc_error(error: &Value) -> String {
     }
 }
 
-fn user_home() -> Option<PathBuf> {
+pub fn user_home() -> Option<PathBuf> {
     #[cfg(windows)]
     {
         std::env::var_os("USERPROFILE")
@@ -481,6 +537,12 @@ fn build_child_path(
     })
 }
 
+/// `PATH` for commands the agent runs through this app.
+#[cfg(target_os = "macos")]
+pub fn child_path() -> OsString {
+    build_child_path(None, std::env::var_os("PATH").as_deref(), user_home().as_deref())
+}
+
 fn prepare_command(bin_path: &Path) -> Command {
     let home = user_home();
     let existing = std::env::var_os("PATH");
@@ -489,6 +551,10 @@ fn prepare_command(bin_path: &Path) -> Command {
     cmd.env("PATH", child_path)
         .env("NO_COLOR", "1")
         .env("TERM", "dumb");
+    // skc reads its open-file limit through a login shell, only to print a warning no one
+    // sees here. That shell runs the user's profile, which can touch folders macOS guards.
+    #[cfg(target_os = "macos")]
+    cmd.env("SKC_SKIP_NOFILE_CHECK", "1");
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -918,22 +984,12 @@ async fn list_logged_in_providers() -> Result<HashSet<String>, String> {
     Ok(providers)
 }
 
-async fn restart_bridge_after_auth_change(
+fn restart_bridge_after_auth_change(
     app: &AppHandle,
     state: &SkcState,
     provider: &str,
 ) -> bool {
-    let restarted = {
-        let mut guard = state.conn.lock().await;
-        match guard.take() {
-            Some(conn) => {
-                let was_alive = conn.alive.load(Ordering::Acquire);
-                conn.fail_all("provider credentials changed");
-                was_alive
-            }
-            None => false,
-        }
-    };
+    let restarted = state.disconnect("provider credentials changed", false);
     let _ = app.emit(
         "skc:auth-changed",
         json!({ "provider": provider, "restarted": restarted }),
@@ -964,11 +1020,7 @@ fn parse_login_providers(output: &str) -> Vec<SkcLoginProvider> {
         .collect()
 }
 
-/// Where `@sayknow-cli/ai`'s CLI lives: the non-TUI entry point that runs a
-/// provider's OAuth or API-key flow and stores the credential in the agent
-/// database `skc` reads. The copy nested under `coding-agent` (the exact version
-/// skc depends on) comes before the hoisted one.
-fn login_cli_candidates(skc_real: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+fn coding_agent_candidates(skc_real: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
     let mut packages = Vec::new();
     if let Some(pkg) = skc_real.and_then(|real| {
         real.ancestors().find(|dir| {
@@ -979,15 +1031,26 @@ fn login_cli_candidates(skc_real: Option<&Path>, home: Option<&Path>) -> Vec<Pat
         packages.push(pkg.to_path_buf());
     }
     if let Some(home) = home {
-        packages.push(
-            home.join(".bun")
-                .join("install")
-                .join("global")
-                .join("node_modules")
-                .join("@sayknow-cli")
-                .join("coding-agent"),
-        );
+        let global = home
+            .join(".bun")
+            .join("install")
+            .join("global")
+            .join("node_modules")
+            .join("@sayknow-cli")
+            .join("coding-agent");
+        if !packages.contains(&global) {
+            packages.push(global);
+        }
     }
+    packages
+}
+
+/// Where `@sayknow-cli/ai`'s CLI lives: the non-TUI entry point that runs a
+/// provider's OAuth or API-key flow and stores the credential in the agent
+/// database `skc` reads. The copy nested under `coding-agent` (the exact version
+/// skc depends on) comes before the hoisted one.
+fn login_cli_candidates(skc_real: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+    let packages = coding_agent_candidates(skc_real, home);
     let ai_cli = |scope: &Path| scope.join("ai").join("src").join("cli.ts");
     let mut out: Vec<PathBuf> = Vec::new();
     for pkg in packages {
@@ -1072,12 +1135,22 @@ async fn stream_login_output<R: AsyncRead + Unpin>(
     }
 }
 
-async fn spawn_acp_connection(app: AppHandle) -> Result<Arc<AcpConnection>, String> {
+async fn spawn_acp_connection(app: AppHandle, state: &SkcState) -> Result<Arc<AcpConnection>, String> {
+    let start = state.begin_start()?;
     let bin_path = resolve_skc_bin().ok_or_else(|| {
         "Sayknow-CLI (skc) is not installed on this machine.".to_string()
     })?;
 
     let mut cmd = prepare_command(&bin_path);
+    // macOS attributes permissions to whichever app started the process tree. skc shares one
+    // background broker between all its clients, so without a broker of our own the tools run
+    // under the name of the terminal that happened to start it. Older skc versions ignore these.
+    #[cfg(target_os = "macos")]
+    {
+        let pid = std::process::id();
+        cmd.env("SKC_BROKER_SCOPE", format!("sayknow-kit-{pid}"))
+            .env("SKC_BROKER_OWNER_PID", pid.to_string());
+    }
     cmd.args(["--mode", "acp"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1107,6 +1180,8 @@ async fn spawn_acp_connection(app: AppHandle) -> Result<Arc<AcpConnection>, Stri
         next_id: AtomicU64::new(1),
         pending: StdMutex::new(HashMap::new()),
         permissions: StdMutex::new(HashMap::new()),
+        #[cfg(target_os = "macos")]
+        terminals: Default::default(),
         alive: AtomicBool::new(true),
     });
 
@@ -1181,6 +1256,20 @@ async fn spawn_acp_connection(app: AppHandle) -> Result<Arc<AcpConnection>, Stri
                     }
                 }
                 WireMessage::ServerRequest { id, method, params } => {
+                    #[cfg(target_os = "macos")]
+                    if crate::acp_terminal::METHODS.contains(&method.as_str()) {
+                        // Off the reader: wait_for_exit lasts as long as the command.
+                        let conn = Arc::clone(&reader_conn);
+                        tokio::spawn(async move {
+                            let mut response = json!({ "jsonrpc": "2.0", "id": id });
+                            match conn.terminals.handle(&method, params).await {
+                                Ok(result) => response["result"] = result,
+                                Err(message) => response["error"] = json!({ "code": -32603, "message": message }),
+                            }
+                            let _ = conn.send_line(&response);
+                        });
+                        continue;
+                    }
                     if method == "session/request_permission" {
                         let request_id = uuid::Uuid::new_v4().to_string();
                         let session_id = params
@@ -1230,6 +1319,8 @@ async fn spawn_acp_connection(app: AppHandle) -> Result<Arc<AcpConnection>, Stri
     let init_params = json!({
         "protocolVersion": 1,
         "clientCapabilities": {
+            // Commands run here so macOS asks for permissions in this app's name.
+            "terminal": cfg!(target_os = "macos"),
             "_meta": {
                 "skc": {
                     "permissionHandling": "prompt"
@@ -1241,6 +1332,7 @@ async fn spawn_acp_connection(app: AppHandle) -> Result<Arc<AcpConnection>, Stri
             "version": env!("CARGO_PKG_VERSION"),
         }
     });
+    state.register(start, &conn)?;
     if let Err(err) = conn.request("initialize", init_params, Some(INIT_TIMEOUT)).await {
         conn.fail_all(&err);
         return Err(err);
@@ -1256,7 +1348,7 @@ async fn ensure_connected(app: &AppHandle, state: &SkcState) -> Result<Arc<AcpCo
             return Ok(Arc::clone(existing));
         }
     }
-    let fresh = spawn_acp_connection(app.clone()).await?;
+    let fresh = spawn_acp_connection(app.clone(), state).await?;
     *guard = Some(Arc::clone(&fresh));
     Ok(fresh)
 }
@@ -1390,12 +1482,7 @@ pub async fn skc_install(
 
         // Drop any pre-existing ACP bridge so subsequent turns launch the freshly
         // installed / upgraded `skc` binary.
-        {
-            let mut conn_guard = state.conn.lock().await;
-            if let Some(existing) = conn_guard.take() {
-                existing.fail_all("skc reinstalled");
-            }
-        }
+        state.disconnect("skc reinstalled", false);
 
         let _ = app.emit("skc:status-changed", &status);
         let _ = app.emit(
@@ -1782,7 +1869,7 @@ pub async fn skc_login(
         return Err(login_error_detail(&tail).unwrap_or_else(|| format!("Login exited with {status}")));
     }
 
-    Ok(restart_bridge_after_auth_change(&app, &state, &provider).await)
+    Ok(restart_bridge_after_auth_change(&app, &state, &provider))
 }
 
 /// Signs out of `provider` in `skc` and tears down any live ACP bridge so the
@@ -1811,7 +1898,7 @@ pub async fn skc_logout(
         return Err(login_error_detail(&err)
             .unwrap_or_else(|| format!("Sign-out exited with {}", output.status)));
     }
-    Ok(restart_bridge_after_auth_change(&app, &state, &provider).await)
+    Ok(restart_bridge_after_auth_change(&app, &state, &provider))
 }
 
 /// Answers the login helper's current prompt (a pasted code or API key; an
@@ -1978,11 +2065,7 @@ pub fn shutdown(app: &AppHandle) {
     let Some(state) = app.try_state::<SkcState>() else {
         return;
     };
-    if let Ok(mut guard) = state.conn.try_lock() {
-        if let Some(conn) = guard.take() {
-            conn.fail_all("app shutting down");
-        }
-    }
+    state.disconnect("app shutting down", true);
     if let Ok(mut map) = state.oneshots.lock() {
         for (_, pid) in map.drain() {
             terminate_pid(pid);
@@ -1996,6 +2079,79 @@ pub fn shutdown(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_connection() -> (Arc<AcpConnection>, mpsc::UnboundedReceiver<String>) {
+        let (stdin_tx, stdin) = mpsc::unbounded_channel();
+        let conn = Arc::new(AcpConnection {
+            stdin_tx: StdMutex::new(Some(stdin_tx)),
+            shutdown_tx: StdMutex::new(None),
+            next_id: AtomicU64::new(1),
+            pending: StdMutex::new(HashMap::new()),
+            permissions: StdMutex::new(HashMap::new()),
+            #[cfg(target_os = "macos")]
+            terminals: Default::default(),
+            alive: AtomicBool::new(true),
+        });
+        (conn, stdin)
+    }
+
+    /// A credential change, a reinstall or quitting must not wait out the minutes a
+    /// first start may take, nor leave its commands running.
+    #[tokio::test]
+    async fn disconnecting_fails_the_handshake_and_stops_its_commands() {
+        let (conn, _stdin) = test_connection();
+        let state = SkcState::default();
+        state.register(state.begin_start().unwrap(), &conn).unwrap();
+
+        #[cfg(target_os = "macos")]
+        let command = {
+            let id = conn.terminals.handle("terminal/create", json!({ "command": "sleep 30" })).await.unwrap();
+            let conn = Arc::clone(&conn);
+            tokio::spawn(async move { conn.terminals.handle("terminal/wait_for_exit", id).await })
+        };
+        let waiting = Arc::clone(&conn);
+        let handshake =
+            tokio::spawn(async move { waiting.request("initialize", json!({}), Some(INIT_TIMEOUT)).await });
+        while conn.pending.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+
+        // Quitting and signing in both come while `conn` is locked by the start.
+        let _starting = state.conn.lock().await;
+        assert!(state.disconnect("credentials changed", false));
+        let soon = Duration::from_secs(5);
+        let result = tokio::time::timeout(soon, handshake).await.unwrap().unwrap();
+        assert_eq!(result, Err("credentials changed".to_string()));
+        assert!(!state.disconnect("again", false));
+        assert!(conn.request("session/new", json!({}), None).await.is_err());
+        #[cfg(target_os = "macos")]
+        assert_eq!(tokio::time::timeout(soon, command).await.unwrap().unwrap().unwrap()["signal"], "9");
+    }
+
+    #[tokio::test]
+    async fn a_start_overtaken_by_a_disconnect_is_dropped_and_none_begins_after_quitting() {
+        let state = SkcState::default();
+        let (conn, _stdin) = test_connection();
+        let start = state.begin_start().unwrap();
+        assert!(!state.disconnect("credentials changed", false));
+        assert!(state.register(start, &conn).is_err());
+        assert!(!conn.alive.load(Ordering::Acquire));
+
+        let start = state.begin_start().unwrap();
+        state.disconnect("app shutting down", true);
+        let (late, _stdin) = test_connection();
+        assert!(state.register(start, &late).is_err());
+        assert!(!late.alive.load(Ordering::Acquire));
+        assert!(state.begin_start().is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn skc_is_started_without_its_login_shell_check() {
+        let command = prepare_command(Path::new("/x/skc"));
+        let value = command.as_std().get_envs().find(|(key, _)| *key == "SKC_SKIP_NOFILE_CHECK");
+        assert_eq!(value.unwrap().1.unwrap(), "1");
+    }
 
     #[test]
     fn classifies_jsonrpc_responses_notifications_and_server_requests() {
