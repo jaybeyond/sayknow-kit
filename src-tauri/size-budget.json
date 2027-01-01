@@ -1,0 +1,9 @@
+{
+  "macos_arm64_bytes": 26094848,
+  "windows_x64_bytes": 26216960,
+  "initial_js_gz_bytes": 129082,
+  "max_binary_delta_warn_bytes": 1572864,
+  "max_binary_delta_fail_bytes": 2621440,
+  "max_initial_js_delta_bytes": 8192,
+  "reason": "Baselines measured on pre-remote-share main/v0.6.1 (macOS arm64 binary on 4624213b, Windows x64 sayknow.exe from v0.6.1 MSI #app.cab on 940ade9, initial index JS gzip)"
+}

@@ -72,15 +72,26 @@ pub struct ClipboardState {
     /// Last text we observed on the system pasteboard. Lets the poller skip
     /// the no-change case without doing any other work.
     pub last_text: Option<String>,
-    /// When we programmatically write to the system clipboard (the user
-    /// clicked "reuse"), we stash the text here so the very next poll skips
-    /// it instead of re-adding it.
+    /// When we programmatically write to the system clipboard (user clicked
+    /// "reuse" or remote sync applied inbound text), we stash the text here
+    /// keyed with the observed pasteboard change count so the very next poll
+    /// skips it instead of re-adding or echoing it — even when history capture
+    /// is disabled.
     pub ignore_text: Option<String>,
+    ignore_change_count: Option<isize>,
+    /// Set when `remote_tap` is attached while `capture_enabled == false` so
+    /// the poller refreshes its pasteboard revision baseline before forwarding
+    /// any copy (preventing retroactive transmission of text copied prior to
+    /// session start or while Clipboard Sync was OFF; AC-E2E7).
+    remote_tap_reseed: Option<Option<isize>>,
 }
 
 pub struct ClipboardHandle {
     pub state: Mutex<ClipboardState>,
     pub capture_enabled: AtomicBool,
+    /// Single-slot tap for active LAN remote clipboard sync (§3.5).
+    /// Safe under the single-active-session invariant (§3.2.3).
+    pub remote_tap: Mutex<Option<tokio::sync::mpsc::Sender<String>>>,
 }
 
 impl ClipboardHandle {
@@ -91,9 +102,71 @@ impl ClipboardHandle {
                 max_entries: DEFAULT_MAX_ENTRIES,
                 last_text: None,
                 ignore_text: None,
+                ignore_change_count: None,
+                remote_tap_reseed: None,
             }),
             capture_enabled: AtomicBool::new(true),
+            remote_tap: Mutex::new(None),
         })
+    }
+
+    pub fn set_remote_tap(&self, tap: Option<tokio::sync::mpsc::Sender<String>>) {
+        let attaching = tap.is_some();
+        // Record pasteboard baseline BEFORE publishing `remote_tap = Some(..)`
+        // so the 800 ms poller thread can never wake into `has_remote_tap() == true`
+        // with `remote_tap_reseed == None` and transmit pre-session clipboard text.
+        if attaching && !self.capture_enabled.load(Ordering::Relaxed) {
+            self.state.lock().unwrap().remote_tap_reseed = Some(pasteboard_change_count());
+        } else if !attaching {
+            self.state.lock().unwrap().remote_tap_reseed = None;
+        }
+        *self.remote_tap.lock().unwrap() = tap;
+    }
+
+    pub fn has_remote_tap(&self) -> bool {
+        self.remote_tap.lock().unwrap().is_some()
+    }
+
+    /// Write remote-synced text directly to the OS clipboard WITHOUT adding it
+    /// to local clipboard history. Sets `ignore_text` keyed by change count
+    /// before writing and clears it if the OS write produced no change-count bump.
+    pub fn write_remote_text(&self, app: &AppHandle, text: &str) -> Result<(), String> {
+        let before = pasteboard_change_count();
+        {
+            let mut s = self.state.lock().unwrap();
+            s.ignore_text = Some(text.to_string());
+            // Keep ignore_change_count unset while OS write is in flight so a
+            // concurrent 800 ms poll matching `text` never misses `count_matches`.
+            s.ignore_change_count = None;
+        }
+
+        let write_res: Result<(), String> = {
+            #[cfg(target_os = "windows")]
+            {
+                crate::remote::windows::clipboard::write_remote_clipboard_text(text)
+                    .map_err(|e| e.to_string())
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                app.clipboard()
+                    .write_text(text.to_string())
+                    .map_err(|e| e.to_string())
+            }
+        };
+
+        let after = pasteboard_change_count();
+        if write_res.is_err() || (before.is_some() && after == before) {
+            // Write failed or produced no pasteboard revision bump (identical
+            // content already present): clear stale ignore so a future user
+            // copy is never swallowed (§3.5).
+            let mut s = self.state.lock().unwrap();
+            s.ignore_text = None;
+            s.ignore_change_count = None;
+        } else {
+            let mut s = self.state.lock().unwrap();
+            s.ignore_change_count = after;
+        }
+        write_res
     }
 }
 
@@ -126,7 +199,7 @@ fn make_preview(s: &str) -> String {
 /// intentionally conservative — false positives mean the user loses an
 /// entry they'd have wanted. Passwords are not guessed at here: password
 /// managers mark them on the pasteboard, and `read_pasteboard` honours that.
-fn looks_sensitive(s: &str) -> bool {
+pub(crate) fn looks_sensitive(s: &str) -> bool {
     let trimmed = s.trim();
     if trimmed.is_empty() || trimmed.chars().count() < 2 {
         return true;
@@ -192,13 +265,26 @@ fn pasteboard_change_count() -> Option<isize> {
     })
 }
 
-/// Windows has no nspasteboard markers to read, and nothing here is marked.
-#[cfg(not(target_os = "macos"))]
+/// Windows privacy format & sequence number check (§3.5):
+/// `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`,
+/// `CanIncludeInClipboardHistory=0`, `CanUploadToCloudClipboard=0` -> unrecorded.
+#[cfg(target_os = "windows")]
+fn pasteboard_marks() -> Option<(isize, bool)> {
+    let (seq, unrecorded) = crate::remote::windows::clipboard::win_clipboard_sequence_and_unrecorded();
+    Some((seq as isize, unrecorded))
+}
+
+#[cfg(target_os = "windows")]
+fn pasteboard_change_count() -> Option<isize> {
+    Some(crate::remote::windows::clipboard::win_clipboard_sequence() as isize)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn pasteboard_marks() -> Option<(isize, bool)> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn pasteboard_change_count() -> Option<isize> {
     None
 }
@@ -314,6 +400,141 @@ fn cap_entries(s: &mut ClipboardState) {
     s.entries = kept;
 }
 
+/// Detection-stage outcome used by both the live poller and unit tests (§3.5).
+#[derive(Debug)]
+enum PolledDispatch {
+    Ignored,
+    Skipped,
+    Processed {
+        history_emitted: Option<ClipEntry>,
+    },
+}
+
+/// Process a newly polled pasteboard text through the shared detection stage:
+/// - Consumes `ignore_text` (keyed by `(text, change_count)`) REGARDLESS of
+///   whether `capture_enabled` is on or off.
+/// - Drops sensitive text (`looks_sensitive`) for BOTH consumers.
+/// - Delivers to `remote_tap` when attached.
+/// - Updates local history ONLY when `capture_enabled` is true.
+fn dispatch_polled_text(
+    handle: &ClipboardHandle,
+    text: String,
+    change_count: Option<isize>,
+) -> (PolledDispatch, Option<(Vec<ClipEntry>, usize)>) {
+    {
+        let s = handle.state.lock().unwrap();
+        if s.last_text.as_deref() == Some(text.as_str())
+            && s.ignore_text.is_none()
+        {
+            return (PolledDispatch::Skipped, None);
+        }
+    }
+
+    let capture_on = handle.capture_enabled.load(Ordering::Relaxed);
+    let mut s = handle.state.lock().unwrap();
+    s.last_text = Some(text.clone());
+
+    // Consume ignore_text in the detection stage regardless of capture_enabled.
+    if let Some(ref ignored) = s.ignore_text {
+        let same_text = ignored.as_str() == text.as_str();
+        let count_matches = match (s.ignore_change_count, change_count) {
+            (Some(exp), Some(obs)) => obs == exp,
+            _ => true,
+        };
+        if same_text && count_matches {
+            s.ignore_text = None;
+            s.ignore_change_count = None;
+            return (PolledDispatch::Ignored, None);
+        }
+        // Any different content or newer pasteboard revision supersedes the stale ignore.
+        s.ignore_text = None;
+        s.ignore_change_count = None;
+    }
+
+    if looks_sensitive(&text) {
+        return (PolledDispatch::Skipped, None);
+    }
+
+    if let Some(tx) = handle.remote_tap.lock().unwrap().as_ref() {
+        let _ = tx.try_send(text.clone());
+    }
+
+    if !capture_on {
+        return (
+            PolledDispatch::Processed {
+                history_emitted: None,
+            },
+            None,
+        );
+    }
+
+    let id = hash_text(&text);
+    let new_entry = ClipEntry {
+        id: id.clone(),
+        preview: make_preview(&text),
+        text,
+        ts: now_ms(),
+        pinned: false,
+        note: None,
+        kind: EntryKind::Clip,
+    };
+
+    // Deduplicate: if the same content is already in history, move it to
+    // top and keep its pin state. Otherwise insert as new.
+    let emitted = if let Some(pos) = s.entries.iter().position(|e| e.id == id) {
+        let existing = s.entries.remove(pos);
+        let merged = ClipEntry {
+            ts: new_entry.ts,
+            pinned: existing.pinned,
+            note: existing.note,
+            ..new_entry
+        };
+        s.entries.insert(0, merged.clone());
+        merged
+    } else {
+        s.entries.insert(0, new_entry.clone());
+        cap_entries(&mut s);
+        new_entry
+    };
+
+    let persist = (s.entries.clone(), s.max_entries);
+    (
+        PolledDispatch::Processed {
+            history_emitted: Some(emitted),
+        },
+        Some(persist),
+    )
+}
+
+/// Synchronize the poller's baseline right after `set_remote_tap(Some(_))`
+/// while `capture_enabled == false` so copies made prior to attachment (or
+/// while Clipboard Sync was OFF) are never retroactively transmitted.
+/// Returns `true` if this poll tick absorbed an initial change-count-less
+/// baseline and should skip forwarding on this tick.
+fn reseed_poller_if_needed<F: FnOnce() -> Pasteboard>(
+    handle: &ClipboardHandle,
+    last_change_count: &mut Option<isize>,
+    read: F,
+) -> bool {
+    let pending = handle.state.lock().unwrap().remote_tap_reseed.take();
+    let Some(baseline_count) = pending else {
+        return false;
+    };
+    if baseline_count.is_some() {
+        *last_change_count = baseline_count;
+        false
+    } else {
+        // Platform without a change counter: absorb current clipboard text as
+        // baseline without dispatching to `remote_tap`.
+        let seeded = match read() {
+            Pasteboard::Text(text) => Some(text),
+            Pasteboard::Unrecorded | Pasteboard::Unreadable => None,
+        };
+        handle.state.lock().unwrap().last_text = seeded;
+        true
+    }
+}
+
 pub fn spawn_poller(app: AppHandle, handle: Arc<ClipboardHandle>) {
     // Seed from disk so history survives restarts.
     let (loaded, max_entries) = load_persisted(&app);
@@ -331,18 +552,23 @@ pub fn spawn_poller(app: AppHandle, handle: Arc<ClipboardHandle>) {
             Pasteboard::Unrecorded | Pasteboard::Unreadable => None,
         };
     }
-    let mut last_change_count = None;
+    let mut last_change_count = pasteboard_change_count();
 
     thread::spawn(move || loop {
         thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
 
-        if !handle.capture_enabled.load(Ordering::Relaxed) {
+        if !handle.capture_enabled.load(Ordering::Relaxed) && !handle.has_remote_tap() {
             continue;
         }
 
+        if reseed_poller_if_needed(&handle, &mut last_change_count, || read_pasteboard(&app)) {
+            continue;
+        }
+
+        let current_count = pasteboard_change_count();
         let Some(contents) = poll_pasteboard(
             &mut last_change_count,
-            pasteboard_change_count(),
+            current_count,
             || read_pasteboard(&app),
         ) else {
             continue;
@@ -358,61 +584,17 @@ pub fn spawn_poller(app: AppHandle, handle: Arc<ClipboardHandle>) {
             Pasteboard::Unreadable => continue,
         };
 
-        // Hot path: clipboard unchanged. Avoid taking the lock for nothing.
+        let (outcome, persist) = dispatch_polled_text(&handle, text, current_count);
+        if let PolledDispatch::Processed {
+            history_emitted: Some(emitted),
+            ..
+        } = outcome
         {
-            let s = handle.state.lock().unwrap();
-            if s.last_text.as_deref() == Some(text.as_str()) {
-                continue;
-            }
+            let _ = app.emit("clipboard:new", &emitted);
         }
-
-        let mut s = handle.state.lock().unwrap();
-        s.last_text = Some(text.clone());
-
-        // Skip our own programmatic writes (user clicked "reuse").
-        if s.ignore_text.as_deref() == Some(text.as_str()) {
-            s.ignore_text = None;
-            continue;
+        if let Some((entries, max)) = persist {
+            save_persisted(&app, &entries, max);
         }
-
-        if looks_sensitive(&text) {
-            continue;
-        }
-
-        let id = hash_text(&text);
-        let new_entry = ClipEntry {
-            id: id.clone(),
-            preview: make_preview(&text),
-            text,
-            ts: now_ms(),
-            pinned: false,
-            note: None,
-            kind: EntryKind::Clip,
-        };
-
-        // Deduplicate: if the same content is already in history, move it to
-        // top and keep its pin state. Otherwise insert as new.
-        let emitted = if let Some(pos) = s.entries.iter().position(|e| e.id == id) {
-            let existing = s.entries.remove(pos);
-            let merged = ClipEntry {
-                ts: new_entry.ts,
-                pinned: existing.pinned,
-                note: existing.note,
-                ..new_entry
-            };
-            s.entries.insert(0, merged.clone());
-            merged
-        } else {
-            s.entries.insert(0, new_entry.clone());
-            cap_entries(&mut s);
-            new_entry
-        };
-
-        let (entries, max) = (s.entries.clone(), s.max_entries);
-        drop(s);
-
-        let _ = app.emit("clipboard:new", &emitted);
-        save_persisted(&app, &entries, max);
     });
 }
 
@@ -429,9 +611,13 @@ pub fn set_clipboard_text(
 ) -> Result<(), String> {
     // Mark this write as ours BEFORE touching the system clipboard so the
     // poller's race window (poll fires between set and write) still skips it.
+    let before = pasteboard_change_count();
     let (snapshot_entries, max) = {
         let mut s = handle.state.lock().unwrap();
         s.ignore_text = Some(text.clone());
+        // Keep ignore_change_count unset while OS write is in flight so a
+        // concurrent 800 ms poll matching `text` never misses `count_matches`.
+        s.ignore_change_count = None;
         // Reuse → float to top.
         if let Some(pos) = s.entries.iter().position(|e| e.text == text) {
             let mut entry = s.entries.remove(pos);
@@ -440,9 +626,21 @@ pub fn set_clipboard_text(
         }
         (s.entries.clone(), s.max_entries)
     };
-    app.clipboard()
+    let write_res = app
+        .clipboard()
         .write_text(text)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string());
+    let after = pasteboard_change_count();
+    {
+        let mut s = handle.state.lock().unwrap();
+        if write_res.is_err() || (before.is_some() && after == before) {
+            s.ignore_text = None;
+            s.ignore_change_count = None;
+        } else {
+            s.ignore_change_count = after;
+        }
+    }
+    write_res?;
     save_persisted(&app, &snapshot_entries, max);
     Ok(())
 }
@@ -892,6 +1090,8 @@ mod tests {
             max_entries: 3,
             last_text: None,
             ignore_text: None,
+            ignore_change_count: None,
+            remote_tap_reseed: None,
         };
         cap_entries(&mut s);
         let texts: Vec<&str> = s.entries.iter().map(|e| e.text.as_str()).collect();
@@ -908,5 +1108,143 @@ mod tests {
         entries.retain(ClipEntry::survives_auto_removal);
         let texts: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
         assert_eq!(texts, ["note to self", "pinned"]);
+    }
+
+    #[test]
+    fn remote_tap_receives_copies_with_capture_off_and_ignores_programmatic_writes() {
+        let handle = ClipboardHandle::new();
+        handle.capture_enabled.store(false, Ordering::SeqCst);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        handle.set_remote_tap(Some(tx));
+        assert!(handle.has_remote_tap());
+
+        // Simulate a programmatic remote write (ignore_text set at change_count 5).
+        {
+            let mut s = handle.state.lock().unwrap();
+            s.ignore_text = Some("from peer".into());
+            s.ignore_change_count = Some(5);
+        }
+        // Poller sees the programmatic write with capture_enabled = false -> MUST consume ignore_text!
+        let (outcome, persist) = dispatch_polled_text(&handle, "from peer".into(), Some(5));
+        assert!(matches!(outcome, PolledDispatch::Ignored));
+        assert!(persist.is_none());
+        assert!(rx.try_recv().is_err(), "echo must not be forwarded to remote_tap");
+        assert!(handle.state.lock().unwrap().ignore_text.is_none());
+
+        // Ordinary user copy with capture_enabled = false -> delivered to remote_tap, NOT added to history.
+        let (outcome, persist) = dispatch_polled_text(&handle, "hello remote".into(), Some(6));
+        assert!(matches!(
+            outcome,
+            PolledDispatch::Processed {
+                history_emitted: None,
+            }
+        ));
+        assert!(persist.is_none());
+        assert_eq!(rx.try_recv().unwrap(), "hello remote");
+        assert!(handle.state.lock().unwrap().entries.is_empty());
+
+        // Sensitive item (6-digit OTP) is skipped by BOTH consumers.
+        let (outcome, _) = dispatch_polled_text(&handle, "123456".into(), Some(7));
+        assert!(matches!(outcome, PolledDispatch::Skipped));
+        assert!(rx.try_recv().is_err());
+
+        // Detaching tap stops delivery.
+        handle.set_remote_tap(None);
+        assert!(!handle.has_remote_tap());
+    }
+
+    #[test]
+    fn stale_ignore_with_mismatched_change_count_is_cleared_and_not_swallowed() {
+        let handle = ClipboardHandle::new();
+        {
+            let mut s = handle.state.lock().unwrap();
+            s.ignore_text = Some("same text".into());
+            s.ignore_change_count = Some(10);
+        }
+        // A later copy with change_count 11 (different revision) MUST NOT be swallowed.
+        let (outcome, persist) = dispatch_polled_text(&handle, "same text".into(), Some(11));
+        assert!(matches!(
+            outcome,
+            PolledDispatch::Processed {
+                history_emitted: Some(_),
+                ..
+            }
+        ));
+        assert!(persist.is_some());
+        assert!(handle.state.lock().unwrap().ignore_text.is_none());
+    }
+
+    #[test]
+    fn remote_tap_attach_with_capture_off_does_not_leak_prior_clipboard_contents() {
+        let handle = ClipboardHandle::new();
+        handle.capture_enabled.store(false, Ordering::SeqCst);
+        let mut last_count = Some(10);
+
+        // User copies private text while capture_enabled == false and tap is None
+        // (pasteboard count advances 10 -> 11 while poller is idle).
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        handle.set_remote_tap(Some(tx));
+        assert!(
+            handle.state.lock().unwrap().remote_tap_reseed.is_some(),
+            "set_remote_tap(Some) with capture_enabled=false must populate remote_tap_reseed"
+        );
+        // Pin deterministic baseline count = 11 observed at tap attachment.
+        handle.state.lock().unwrap().remote_tap_reseed = Some(Some(11));
+
+        // First poll tick at count 11 MUST NOT read or transmit pre-existing secret!
+        assert!(!reseed_poller_if_needed(&handle, &mut last_count, || {
+            panic!("should not read pasteboard when change counter baseline exists")
+        }));
+        assert_eq!(last_count, Some(11));
+        assert!(
+            poll_pasteboard(&mut last_count, Some(11), || {
+                Pasteboard::Text("secret-before-session".into())
+            })
+            .is_none(),
+            "prior clipboard copy must not transmit upon remote_tap attach"
+        );
+        assert!(rx.try_recv().is_err());
+
+        // New copy AFTER attach (count 12) IS read and transmitted!
+        let polled = poll_pasteboard(&mut last_count, Some(12), || {
+            Pasteboard::Text("copied-during-session".into())
+        });
+        assert!(matches!(polled, Some(Pasteboard::Text(_))));
+        if let Some(Pasteboard::Text(t)) = polled {
+            let _ = dispatch_polled_text(&handle, t, Some(12));
+        }
+        assert_eq!(rx.try_recv().unwrap(), "copied-during-session");
+
+        // Toggle Clipboard Sync OFF, copy private text (count 13), toggle back ON.
+        handle.set_remote_tap(None);
+        assert!(
+            handle.state.lock().unwrap().remote_tap_reseed.is_none(),
+            "set_remote_tap(None) must clear pending remote_tap_reseed"
+        );
+        let (tx2, mut rx2) = tokio::sync::mpsc::channel(4);
+        handle.set_remote_tap(Some(tx2));
+        handle.state.lock().unwrap().remote_tap_reseed = Some(Some(13));
+        assert!(!reseed_poller_if_needed(&handle, &mut last_count, || {
+            Pasteboard::Unreadable
+        }));
+        assert!(
+            poll_pasteboard(&mut last_count, Some(13), || {
+                Pasteboard::Text("copied-while-sync-off".into())
+            })
+            .is_none(),
+            "text copied while Clipboard Sync was OFF must not leak on re-enable"
+        );
+        assert!(rx2.try_recv().is_err());
+
+        // Fallback platform without change counter absorbs pre-existing text without sending.
+        handle.state.lock().unwrap().remote_tap_reseed = Some(None);
+        assert!(reseed_poller_if_needed(&handle, &mut last_count, || {
+            Pasteboard::Text("pre-existing-no-counter".into())
+        }));
+        assert_eq!(
+            handle.state.lock().unwrap().last_text.as_deref(),
+            Some("pre-existing-no-counter")
+        );
+        assert!(rx2.try_recv().is_err());
     }
 }

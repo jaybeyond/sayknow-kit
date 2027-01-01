@@ -31,6 +31,28 @@ import type { MenuBarReadout, SystemAlertKind } from "@/lib/system-monitor"
 
 export type GlossaryTerm = { source: string; target: string }
 
+export type RemoteSharePrefs = {
+  deviceName: string
+  clipboardSync: boolean
+  autoApproveTrusted: boolean
+  trustedAutoMode: "view" | "control"
+  swapCmdCtrl: boolean
+  naturalScroll: boolean
+  koreanToggle: "tis" | "ctrlSpace"
+  killShortcut: string
+}
+
+export const DEFAULT_REMOTE_SHARE_PREFS: RemoteSharePrefs = {
+  deviceName: "",
+  clipboardSync: false,
+  autoApproveTrusted: false,
+  trustedAutoMode: "control",
+  swapCmdCtrl: true,
+  naturalScroll: false,
+  koreanToggle: "tis",
+  killShortcut: isMacPlatform() ? "Ctrl+Opt+Shift+Esc" : "Ctrl+Alt+Shift+Esc",
+}
+
 export type Prefs = {
   provider: ProviderId
   /** OpenAI-compatible endpoint base URL (e.g. https://openrouter.ai/api/v1). */
@@ -111,6 +133,8 @@ export type Prefs = {
   chatAutoApprove: boolean
   /** When true, the user deferred AI provider setup on the welcome screen. */
   setupSkipped: boolean
+  /** LAN screen sharing & remote control preferences (shared across all windows). */
+  remoteShare: RemoteSharePrefs
 }
 export const FAVORITE_LANGS_MAX = 5
 export const CHAT_RECENT_CWDS_MAX = 6
@@ -178,6 +202,7 @@ const DEFAULTS: Prefs = {
   chatRecentCwds: [],
   chatAutoApprove: false,
   setupSkipped: false,
+  remoteShare: DEFAULT_REMOTE_SHARE_PREFS,
 }
 
 const PREFS_KEY = "prefs"
@@ -216,6 +241,43 @@ function sanitizeRecentCwds(value: unknown): string[] {
   return out
 }
 
+export function sanitizeRemoteSharePrefs(value: unknown): RemoteSharePrefs {
+  const raw = typeof value === "object" && value !== null ? (value as Partial<RemoteSharePrefs>) : {}
+  const deviceName =
+    typeof raw.deviceName === "string"
+      ? [...raw.deviceName]
+          .filter((ch) => {
+            const code = ch.charCodeAt(0)
+            return code >= 0x20 && code !== 0x7f
+          })
+          .join("")
+          .trim()
+          .slice(0, 64)
+      : DEFAULT_REMOTE_SHARE_PREFS.deviceName
+  const trustedAutoMode =
+    raw.trustedAutoMode === "view" || raw.trustedAutoMode === "control"
+      ? raw.trustedAutoMode
+      : DEFAULT_REMOTE_SHARE_PREFS.trustedAutoMode
+  const koreanToggle =
+    raw.koreanToggle === "tis" || raw.koreanToggle === "ctrlSpace"
+      ? raw.koreanToggle
+      : DEFAULT_REMOTE_SHARE_PREFS.koreanToggle
+  const killShortcut =
+    typeof raw.killShortcut === "string" && raw.killShortcut.trim()
+      ? raw.killShortcut.trim().slice(0, 48)
+      : DEFAULT_REMOTE_SHARE_PREFS.killShortcut
+  return {
+    deviceName,
+    clipboardSync: raw.clipboardSync === true,
+    autoApproveTrusted: raw.autoApproveTrusted === true,
+    trustedAutoMode,
+    swapCmdCtrl: raw.swapCmdCtrl !== false,
+    naturalScroll: raw.naturalScroll === true,
+    koreanToggle,
+    killShortcut,
+  }
+}
+
 function sanitizePrefs(saved: Partial<Prefs> | null): Prefs {
   const merged: Prefs = { ...DEFAULTS, ...(saved ?? {}) }
   // Any retired or unknown provider id falls back to the default endpoint.
@@ -251,6 +313,7 @@ function sanitizePrefs(saved: Partial<Prefs> | null): Prefs {
   merged.chatRecentCwds = sanitizeRecentCwds(merged.chatRecentCwds)
   merged.chatAutoApprove = merged.chatAutoApprove === true
   merged.setupSkipped = merged.setupSkipped === true
+  merged.remoteShare = sanitizeRemoteSharePrefs(saved?.remoteShare)
   return merged
 }
 

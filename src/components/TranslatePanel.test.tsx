@@ -2,7 +2,7 @@
 import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
-import type { Settings } from "@/hooks/useSettings"
+import { DEFAULT_REMOTE_SHARE_PREFS, type Settings } from "@/hooks/useSettings"
 import type { ChatResult } from "@/lib/openrouter"
 
 const mocks = vi.hoisted(() => ({
@@ -65,6 +65,7 @@ const settings: Settings = {
   chatRecentCwds: [],
   chatAutoApprove: false,
   setupSkipped: false,
+  remoteShare: DEFAULT_REMOTE_SHARE_PREFS,
 }
 
 function Harness({

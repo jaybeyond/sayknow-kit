@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import type { Settings } from "@/hooks/useSettings"
+import { DEFAULT_REMOTE_SHARE_PREFS, type Settings } from "@/hooks/useSettings"
 import type {
   AcpPermissionRequestEvent,
   AcpSessionUpdateEvent,
@@ -187,6 +187,7 @@ const baseSettings = {
   chatRecentCwds: ["/Users/test/demo-app"],
   chatAutoApprove: false,
   setupSkipped: false,
+  remoteShare: DEFAULT_REMOTE_SHARE_PREFS,
   apiKey: "test-key",
   deeplKey: "",
 } as Settings

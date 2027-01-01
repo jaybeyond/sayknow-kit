@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useSlidingPill } from "@/hooks/useSlidingPill"
 import {
   Monitor,
@@ -11,6 +11,9 @@ import {
 import { UsagePanel } from "@/components/UsagePanel"
 import { MolePanel } from "@/components/MolePanel"
 import { SpeedTestPanel } from "@/components/SpeedTestPanel"
+const RemoteSharePanel = lazy(() =>
+  import("@/components/RemoteSharePanel").then((m) => ({ default: m.RemoteSharePanel })),
+)
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import type { Settings } from "@/hooks/useSettings"
@@ -61,10 +64,12 @@ import { brightnessCommand } from "@/lib/brightness-command"
 
 type Props = {
   settings: Settings
+  update?: (patch: Partial<Settings>) => void
   active: boolean
 }
 
-type ToolTab = "status" | "display" | "usage" | "mole"
+type ToolTab = "status" | "display" | "usage" | "mole" | "remote"
+const NOOP_UPDATE: (patch: Partial<Settings>) => void = () => {}
 
 /**
  * Tools that talk to the machine rather than to a translation provider. The
@@ -72,7 +77,7 @@ type ToolTab = "status" | "display" | "usage" | "mole"
  * backlight through macOS Control Center accessibility, plus a separate gamma
  * stage for dimming below the hardware range.
  */
-export function ToolsPanel({ settings, active }: Props) {
+export function ToolsPanel({ settings, update, active }: Props) {
   const { t } = useT(settings.uiLocale)
   const { displays, error, loaded, accessibility } = useSyncExternalStore(
     subscribe,
@@ -94,6 +99,13 @@ export function ToolsPanel({ settings, active }: Props) {
       if (tab === "mole") jobs.push(refreshScans())
       // The header refresh is the one users reach for; on this tab it must read the logs again.
       if (tab === "usage") jobs.push(scanAgentUsage(true, settings.deeplKey))
+      if (tab === "remote") {
+        jobs.push(
+          import("@/lib/remote-share").then((m) =>
+            Promise.all([m.refreshRemoteState(), m.discoverHosts()]),
+          ),
+        )
+      }
       await Promise.all(jobs)
     } finally {
       setRefreshing(false)
@@ -286,6 +298,11 @@ export function ToolsPanel({ settings, active }: Props) {
             label={t("tools.tabs.mole")}
             onClick={() => setTab("mole")}
           />
+          <ToolTabButton
+            active={tab === "remote"}
+            label={t("tools.tabs.remote")}
+            onClick={() => setTab("remote")}
+          />
         </div>
         <Button
           variant="ghost"
@@ -366,6 +383,15 @@ export function ToolsPanel({ settings, active }: Props) {
         )}
 
         {tab === "usage" && <UsagePanel settings={settings} active={active} />}
+        {tab === "remote" && (
+          <Suspense fallback={null}>
+            <RemoteSharePanel
+              settings={settings}
+              update={update ?? NOOP_UPDATE}
+              active={active && tab === "remote"}
+            />
+          </Suspense>
+        )}
       </div>}
     </div>
   )
@@ -404,7 +430,7 @@ function ToolTabButton({
 /** One honest explanation instead of an endless macOS consent dialog. A
  *  quarantined copy cannot keep the grant at all, so that case gets its own
  *  instruction rather than a button that would prompt forever. */
-function AccessibilityNotice({
+export function AccessibilityNotice({
   state,
   needed,
   t,

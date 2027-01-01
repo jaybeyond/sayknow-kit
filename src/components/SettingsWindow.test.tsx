@@ -75,7 +75,7 @@ vi.mock("@/lib/skc", async (importOriginal) => {
 
 import { SettingsWindow } from "./SettingsWindow"
 import { UI_STRINGS } from "@/i18n/strings"
-import type { Settings } from "@/hooks/useSettings"
+import { DEFAULT_REMOTE_SHARE_PREFS, type Settings } from "@/hooks/useSettings"
 
 beforeEach(() => {
   if (typeof globalThis.ResizeObserver === "undefined") {
@@ -150,6 +150,7 @@ const settings = {
   chatRecentCwds: [],
   chatAutoApprove: false,
   setupSkipped: false,
+  remoteShare: DEFAULT_REMOTE_SHARE_PREFS,
   apiKey: "",
   deeplKey: "",
 } as Settings
