@@ -143,6 +143,7 @@ impl ClipboardHandle {
         let write_res: Result<(), String> = {
             #[cfg(target_os = "windows")]
             {
+                let _ = app;
                 crate::remote::windows::clipboard::write_remote_clipboard_text(text)
                     .map_err(|e| e.to_string())
             }

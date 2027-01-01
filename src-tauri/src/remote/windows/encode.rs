@@ -1035,7 +1035,7 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{MfEncodedPacket, MfH264Encoder};
+pub use imp::MfH264Encoder;
 
 #[cfg(test)]
 mod tests {

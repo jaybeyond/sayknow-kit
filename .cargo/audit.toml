@@ -30,8 +30,9 @@ ignore = [
   # crate appears in the macOS (`aarch64-apple-darwin`) or Windows
   # (`x86_64-pc-windows-msvc`) dependency graphs (`cargo tree --locked --target
   # <triple> -i zbus` / `-i zvariant` both resolve to nothing), and upgrading
-  # to zbus 5.19.2 pulls syn 3.0 outside the pinned Rust 1.88.0 CI toolchain.
+  # to zbus 5.19.x pulls syn 3.0 outside the pinned Rust 1.88.0 CI toolchain.
   "RUSTSEC-2026-0724",
   "RUSTSEC-2026-0740",
   "RUSTSEC-2026-0741",
+  "RUSTSEC-2026-0752",
 ]

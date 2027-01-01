@@ -191,7 +191,7 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{find_output_and_adapter_luid, list_monitors, DxgiOutputTarget};
+pub use imp::{find_output_and_adapter_luid, list_monitors};
 
 #[cfg(test)]
 mod tests {
