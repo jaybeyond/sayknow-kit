@@ -51,7 +51,7 @@ Switch providers in one window: **OpenRouter BYOK** (Bring Your Own Key, 360+ mo
 - 📌 **Pin** — pinned entries survive both the size cap and a clear
 - ➡️ **Send to translate** — push any entry straight into the translate tab
 - 🧹 **Two-tier clear** — drop everything except pins and memos, or wipe everything
-- 🔒 **Skips secrets** — blanks, OTP-shaped strings and PEM key blobs are never stored; copies a password manager marks as not to be recorded (macOS) are not even read
+- 🔒 **Skips secrets** — blanks, OTP-shaped strings and PEM key blobs are never stored; copies a password manager marks as not to be recorded (macOS `ConcealedType` / `TransientType`; Windows `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, `CanIncludeInClipboardHistory=0`, `CanUploadToCloudClipboard=0`) are not even read or synced
 
 ### Usage
 - 📊 **Agent usage** — Claude Code, Codex and SayKnow CLI, read from the session logs they already write locally
@@ -73,6 +73,7 @@ Switch providers in one window: **OpenRouter BYOK** (Bring Your Own Key, 360+ mo
 - 📊 **System status** — system CPU, memory, and system disk, plus SoC die temperature on macOS (Apple Silicon) read through unprivileged AppleVendor sensors; shown as unavailable on Windows or whenever no trustworthy sensor is present
 - 📈 **Last hour and top apps** — small graphs for CPU, GPU, memory, temperature and network, plus the five apps using the most CPU and memory. History builds up while the Tools tab is open, and also with the window closed if a menu bar readout or alert is on
 - 🔔 **Menu bar readout and alerts** — one figure (CPU, memory, GPU or temperature) next to the menu bar icon on macOS, and notifications for CPU overload, low memory, high temperature, low disk space and low battery. Turned on in Settings → System monitor; only while one is on does the app measure every 5 seconds with the window closed
+- 🖥️ **LAN screen sharing & remote control (Tools › Remote)** — share your screen and control another macOS or Windows machine on the same local network over TLS 1.3 (UDP 47830 discovery, TCP 47831 stream, IPv4 only, one active session at a time). First-time pairing uses a one-time 6-digit PIN (SPAKE2) and optionally remembers the peer in local `remote-trusted.json` (`0600`) for one-click reconnects and optional auto-approve (off by default). Includes a single persisted **Sync clipboard** toggle (off by default; received text is never added to history or Windows Win+V / cloud clipboard), always-visible floating indicator, tray disconnect, and emergency kill chord (`Ctrl+Opt+Shift+Esc` macOS / `Ctrl+Alt+Shift+Esc` Windows). Host mode requires **macOS 12.3+** (Screen Recording + Accessibility for control; Local Network permission may need re-granting after ad-hoc updates — manual `IP:port` works as fallback) or **Windows 10 1703+** (Windows N/KN editions require the Media Feature Pack; allow Defender Firewall on **Private networks only**).
 - ⌨️ **Keyboard-friendly** — sliders commit on release, so one drag is one command
 ### Providers
 - 🌐 **OpenRouter BYOK** — searchable combobox over 360+ models, automatic fallback model retry

@@ -72,6 +72,25 @@ jobs:
       - name: Type-check + frontend build
         run: pnpm build
 
+      - name: Initial JS chunk size budget
+        run: |
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          const zlib = require("zlib");
+          const budget = JSON.parse(fs.readFileSync("src-tauri/size-budget.json", "utf8"));
+          if (!budget.reason || !budget.reason.trim()) throw new Error("size-budget.json requires non-empty reason");
+          const idx = fs.readdirSync("dist/assets").find((f) => /^index-.*\.js$/.test(f));
+          if (!idx) throw new Error("missing dist/assets/index-*.js");
+          const gz = zlib.gzipSync(fs.readFileSync(path.join("dist/assets", idx))).length;
+          const delta = gz - budget.initial_js_gz_bytes;
+          console.log(`${idx}: ${gz} B gz (delta ${delta >= 0 ? "+" : ""}${delta} B, max +${budget.max_initial_js_delta_bytes} B)`);
+          if (delta > budget.max_initial_js_delta_bytes) {
+            console.error(`Initial JS chunk grew by ${delta} B (> ${budget.max_initial_js_delta_bytes} B)`);
+            process.exit(1);
+          }
+          '
+
       - name: Version consistency
         run: |
           node -e '
@@ -109,5 +128,101 @@ jobs:
       - name: Rust tests (--locked)
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
+      - name: Verify sayknow unifies on windows@0.61.3 with tauri/wry
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: |
+          cargo tree --locked --manifest-path src-tauri/Cargo.toml -i windows@0.61.3
+          node -e '
+          const { execFileSync } = require("child_process");
+          const listWin = (extraArgs) => {
+            const out = execFileSync(
+              "cargo",
+              ["tree", "--locked", "--manifest-path", "src-tauri/Cargo.toml", "--prefix", "none", "--format", "{p}", ...extraArgs],
+              { encoding: "utf8" },
+            );
+            return [...new Set(
+              out
+                .split(/\r?\n/)
+                .map((l) => l.trim().split(/\s+/).slice(0, 2).join(" "))
+                .filter((s) => /^windows v/.test(s)),
+            )].sort();
+          };
+          const direct = listWin(["--depth", "1"]);
+          if (direct.length !== 1 || direct[0] !== "windows v0.61.3") {
+            console.error("Expected sayknow direct dependency to be solely windows v0.61.3, got:", direct);
+            process.exit(1);
+          }
+          const all = listWin(["-e", "normal"]);
+          const allowed = new Set(["windows v0.52.0", "windows v0.61.3"]);
+          const unexpected = all.filter((v) => !allowed.has(v));
+          if (unexpected.length > 0 || !all.includes("windows v0.61.3")) {
+            console.error("Unexpected windows crate versions in dependency graph:", all);
+            process.exit(1);
+          }
+          console.log("Verified Windows crate graph:", all.join(", "));
+          '
+
       - name: Tauri build (no bundle)
         run: pnpm tauri build --no-bundle ${{ matrix.args }}
+
+      - name: Verify macOS weak-link ScreenCaptureKit, minos 11.0, and binary size budget
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          bin="src-tauri/target/aarch64-apple-darwin/release/sayknow"
+          test -f "$bin"
+          otool -l "$bin" | awk '/cmd LC_LOAD_WEAK_DYLIB/{f=1} f && /ScreenCaptureKit/{ok=1; exit} /^Load command/{f=0} END{exit !ok}'
+          otool -l "$bin" | awk '/cmd LC_LOAD_DYLIB/{f=1} f && /ScreenCaptureKit/{bad=1; exit} /^Load command/{f=0} END{exit bad}'
+          vtool -show-build "$bin" | grep -q 'minos 11\.0'
+          plutil -extract NSLocalNetworkUsageDescription raw src-tauri/Info.plist > /dev/null
+          node -e '
+          const fs = require("fs");
+          const budget = JSON.parse(fs.readFileSync("src-tauri/size-budget.json", "utf8"));
+          const bytes = fs.statSync("src-tauri/target/aarch64-apple-darwin/release/sayknow").size;
+          const delta = bytes - budget.macos_arm64_bytes;
+          console.log(`macOS release binary: ${bytes} B (delta ${delta >= 0 ? "+" : ""}${delta} B)`);
+          if (delta > budget.max_binary_delta_fail_bytes) {
+            console.error(`macOS binary grew by ${delta} B (> ${budget.max_binary_delta_fail_bytes} B hard cap)`);
+            process.exit(1);
+          }
+          if (delta > budget.max_binary_delta_warn_bytes) {
+            console.warn(`::warning::macOS binary grew by ${delta} B (> ${budget.max_binary_delta_warn_bytes} B target)`);
+          }
+          '
+
+      - name: Verify Windows F1 gate (no regular load-time MFPlat.DLL or MF.DLL import)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $exe = "src-tauri/target/release/sayknow.exe"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          $dumpbin = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found on runner" }
+          $out = & $dumpbin.FullName /imports $exe
+          if ($LASTEXITCODE -ne 0) { throw "dumpbin /imports failed" }
+          # Regular imports appear between "Section contains the following imports:" and the next section header (e.g. "delay load imports" or "Summary").
+          $inRegular = $false
+          $regularDlls = @()
+          foreach ($line in $out) {
+            if ($line -match 'Section contains the following imports:') { $inRegular = $true; continue }
+            if ($inRegular -and ($line -match 'delay load imports' -or $line -match '^\s*Summary\s*$')) { $inRegular = $false; break }
+            if ($inRegular -and $line -match '^\s*([A-Za-z0-9._-]+\.dll)\s*$') { $regularDlls += $Matches[1].ToLowerInvariant() }
+          }
+          Write-Host "Regular load-time imports: $($regularDlls -join ', ')"
+          if ($regularDlls.Count -eq 0) {
+            throw "dumpbin /imports parsed zero regular DLL imports from $exe — check dumpbin output format"
+          }
+          if ($regularDlls -contains 'mfplat.dll' -or $regularDlls -contains 'mf.dll') {
+            throw "F1 VIOLATION: regular load-time import of MFPlat.DLL or MF.DLL found in $exe"
+          }
+          $budget = Get-Content "src-tauri/size-budget.json" -Raw | ConvertFrom-Json
+          $bytes = (Get-Item $exe).Length
+          $delta = $bytes - [long]$budget.windows_x64_bytes
+          $sign = if ($delta -ge 0) { "+" } else { "" }
+          Write-Host "Windows release binary: $bytes B (baseline $($budget.windows_x64_bytes) B, delta $sign$delta B)"
+          if ($delta -gt [long]$budget.max_binary_delta_fail_bytes) {
+            throw "Windows binary grew by $delta B (> $($budget.max_binary_delta_fail_bytes) B hard cap)"
+          }
+          if ($delta -gt [long]$budget.max_binary_delta_warn_bytes) {
+            Write-Host "::warning::Windows binary grew by $delta B (> $($budget.max_binary_delta_warn_bytes) B target)"
+          }

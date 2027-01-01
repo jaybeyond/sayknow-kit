@@ -58,6 +58,13 @@ rustls-pki-types = "1"
 webpki-roots = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "v5"] }
+# Remote LAN screen sharing & control (Option A): promoted already-locked
+# crates (ring, subtle, zeroize, socket2) + SPAKE2 PAKE (no rcgen — TLS 1.3 RPK).
+ring = "0.17"
+subtle = "2"
+zeroize = "1"
+socket2 = "0.6"
+spake2 = "0.4"
 # Without its default "zip" feature: that only unpacks .zip updater bundles,
 # and releases publish the signed -setup.exe and .app.tar.gz instead
 # (.github/workflows/release.yml). Dropping it removes zip 4.x and its
@@ -80,8 +87,40 @@ core-foundation = "0.9"
 # field is only exposed through NSEvent. Already in the graph via wry.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSView", "NSControl", "NSButton", "NSResponder", "NSMenu", "NSMenuItem", "NSEvent", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSWindow", "NSGraphics", "NSGlassEffectView", "NSColor", "NSScreen", "NSPasteboard", "NSPanel", "NSSavePanel", "NSOpenPanel", "block2"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSString", "NSObject", "NSURL", "NSError", "NSDictionary", "NSValue", "NSNotification", "NSOperation", "NSFileManager", "NSBundle", "NSPathUtilities", "NSData", "NSPropertyList", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSString", "NSObject", "NSURL", "NSError", "NSDictionary", "NSValue", "NSNotification", "NSOperation", "NSFileManager", "NSBundle", "NSPathUtilities", "NSData", "NSPropertyList", "NSProcessInfo", "block2"] }
+# Remote LAN macOS Host backend (weak-linked ScreenCaptureKit in build.rs;
+# dispatch2, objc2-core-graphics, and objc2-core-foundation are already locked).
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-graphics", "objc2-core-media"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMSampleBuffer", "CMTime", "objc2"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay", "CGEvent", "CGEventTypes", "CGRemoteOperation"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFCGTypes"] }
+dispatch2 = "0.3"
 block2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+# Remote LAN Windows Host backend & WebView2 accelerator disable (unifies with
+# locked windows 0.61.3 and webview2-com-sys 0.38.2; no IpHelper/Ndis/WinSock).
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_DirectShow",
+    "Win32_System_Variant",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_Threading",
+    "Win32_System_LibraryLoader",
+    "Win32_System_StationsAndDesktops",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_HiDpi",
+] }
+webview2-com-sys = "0.38"

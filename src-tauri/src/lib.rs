@@ -31,6 +31,7 @@ mod system_metrics;
 mod chat_links;
 mod chat_schedule;
 mod orca_terminal;
+mod remote;
 mod system_monitor;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
@@ -782,24 +783,86 @@ fn set_tray_quit_label(app: AppHandle, label: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let tray = app
-            .tray_by_id("sayknow-tray")
-            .ok_or_else(|| "tray not found".to_string())?;
-        tray.set_menu(Some(build_tray_quit_menu(&app, &label)?))
-            .map_err(|e| e.to_string())
+        let mut current = TRAY_QUIT_LABEL
+            .lock()
+            .map_err(|_| "tray quit label lock poisoned".to_string())?;
+        *current = label;
+        drop(current);
+        refresh_tray_menu(&app);
+        Ok(())
     }
 }
 
-/// The one-item quit menu the non-macOS trays attach.
+#[tauri::command]
+fn set_tray_remote_disconnect_label(app: AppHandle, label: String) -> Result<(), String> {
+    if label.trim().is_empty() {
+        return Err("remote disconnect label must not be empty".into());
+    }
+    let mut current = TRAY_REMOTE_DISCONNECT_LABEL
+        .lock()
+        .map_err(|_| "tray remote disconnect label lock poisoned".to_string())?;
+    *current = label;
+    drop(current);
+    refresh_tray_menu(&app);
+    Ok(())
+}
+
+/// Rebuild the attached tray menu on non-macOS platforms so the remote
+/// disconnect item appears only while a remote session is active (§3.2.5).
+/// No-op on macOS, where `strip_tray_click_overlay` builds the menu per click.
+pub(crate) fn refresh_tray_menu(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(tray) = app.tray_by_id("sayknow-tray") {
+            let remote_active = crate::remote::session_active(app);
+            if let Ok(menu) = build_tray_quit_menu(app, &tray_quit_label(), remote_active) {
+                let _ = tray.set_menu(Some(menu));
+            }
+        }
+    }
+}
+
+/// Ordered menu-item ids for the non-macOS tray menu (unit-tested).
+#[cfg_attr(not(test), allow(dead_code))]
+fn tray_menu_item_ids(remote_active: bool) -> Vec<&'static str> {
+    if remote_active {
+        vec![TRAY_REMOTE_DISCONNECT_ID, TRAY_QUIT_ID]
+    } else {
+        vec![TRAY_QUIT_ID]
+    }
+}
+
+/// The tray right-click menu on non-macOS platforms (Quit, plus Disconnect
+/// remote session while a remote session is active).
 ///
 /// Compiled on every platform even though only the others call it: a macOS
 /// build is the one that gets run here, so type-checking the menu API on it is
 /// what keeps the Windows build from breaking in CI instead.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
-fn build_tray_quit_menu(app: &AppHandle, label: &str) -> Result<Menu<tauri::Wry>, String> {
+fn build_tray_quit_menu(
+    app: &AppHandle,
+    label: &str,
+    remote_active: bool,
+) -> Result<Menu<tauri::Wry>, String> {
     let quit = MenuItem::with_id(app, TRAY_QUIT_ID, label, true, None::<&str>)
         .map_err(|e| e.to_string())?;
-    Menu::with_items(app, &[&quit]).map_err(|e| e.to_string())
+    if remote_active {
+        let disconnect = MenuItem::with_id(
+            app,
+            TRAY_REMOTE_DISCONNECT_ID,
+            tray_remote_disconnect_label(),
+            true,
+            None::<&str>,
+        )
+        .map_err(|e| e.to_string())?;
+        Menu::with_items(app, &[&disconnect, &quit]).map_err(|e| e.to_string())
+    } else {
+        Menu::with_items(app, &[&quit]).map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -1266,12 +1329,12 @@ fn keep_popover_on_every_space(win: &tauri::WebviewWindow) {
 fn keep_popover_on_every_space(_win: &tauri::WebviewWindow) {}
 
 #[cfg(target_os = "macos")]
-fn bring_settings_to_active_space(win: &tauri::WebviewWindow) {
+pub(crate) fn bring_settings_to_active_space(win: &tauri::WebviewWindow) {
     apply_collection_behavior(win, settings_collection_behavior);
 }
 
 #[cfg(not(target_os = "macos"))]
-fn bring_settings_to_active_space(_win: &tauri::WebviewWindow) {}
+pub(crate) fn bring_settings_to_active_space(_win: &tauri::WebviewWindow) {}
 
 fn should_hide_after_blur(pinned: bool, focused: bool, observed_show: i64, latest_show: i64) -> bool {
     !pinned && !focused && observed_show == latest_show
@@ -1466,15 +1529,28 @@ static TRAY_QUIT_LABEL: Mutex<String> = Mutex::new(String::new());
 /// The tray quit label React has not localized yet.
 const TRAY_QUIT_LABEL_DEFAULT: &str = "Quit SayKnow Kit";
 
-/// Menu-item id for the quit entry on the platforms where the tray menu is a
-/// real attached menu (everything except macOS).
+/// Localized label for the tray's remote-disconnect item (shown only while a
+/// remote session is active).
+static TRAY_REMOTE_DISCONNECT_LABEL: Mutex<String> = Mutex::new(String::new());
+const TRAY_REMOTE_DISCONNECT_LABEL_DEFAULT: &str = "Disconnect remote session";
+
+/// Menu-item ids on the platforms where the tray menu is a real attached menu
+/// (everything except macOS).
 const TRAY_QUIT_ID: &str = "sayknow-tray-quit";
+const TRAY_REMOTE_DISCONNECT_ID: &str = "sayknow-tray-remote-disconnect";
 
 /// The resolved quit label, falling back to the baked-in default.
 fn tray_quit_label() -> String {
     match TRAY_QUIT_LABEL.lock() {
         Ok(label) if !label.trim().is_empty() => label.clone(),
         _ => TRAY_QUIT_LABEL_DEFAULT.to_string(),
+    }
+}
+
+fn tray_remote_disconnect_label() -> String {
+    match TRAY_REMOTE_DISCONNECT_LABEL.lock() {
+        Ok(label) if !label.trim().is_empty() => label.clone(),
+        _ => TRAY_REMOTE_DISCONNECT_LABEL_DEFAULT.to_string(),
     }
 }
 
@@ -1524,7 +1600,7 @@ fn strip_tray_click_overlay(app: &AppHandle, tray: &tauri::tray::TrayIcon) {
     use objc2::rc::Retained;
     use objc2::runtime::{NSObject, NSObjectProtocol, Sel};
     use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
-    use objc2_app_kit::{NSEvent, NSEventMask, NSMenu};
+    use objc2_app_kit::{NSEvent, NSEventMask, NSMenu, NSMenuItem};
     use objc2_foundation::{MainThreadMarker, NSString};
     use std::ptr::NonNull;
 
@@ -1549,6 +1625,12 @@ fn strip_tray_click_overlay(app: &AppHandle, tray: &tauri::tray::TrayIcon) {
                     .tray_positioned
                     .store(true, Ordering::Relaxed);
                 toggle_window(app, "tray-button");
+            }
+
+            #[unsafe(method(sayknowTrayDisconnect:))]
+            fn disconnect_remote(&self, _sender: Option<&NSObject>) {
+                log::info!("tray: remote disconnect chosen from the right-click menu");
+                crate::remote::kill(&self.ivars().app, "tray");
             }
 
             #[unsafe(method(sayknowTrayQuit:))]
@@ -1622,6 +1704,15 @@ fn strip_tray_click_overlay(app: &AppHandle, tray: &tauri::tray::TrayIcon) {
                                 NSMenu::alloc(mtm),
                                 &NSString::from_str(""),
                             );
+                            if crate::remote::session_active(&target_for_secondary.ivars().app) {
+                                let disconnect = menu.addItemWithTitle_action_keyEquivalent(
+                                    &NSString::from_str(&tray_remote_disconnect_label()),
+                                    Some(Sel::register(c"sayknowTrayDisconnect:")),
+                                    &NSString::from_str(""),
+                                );
+                                disconnect.setTarget(Some(&*target_for_secondary));
+                                menu.addItem(&NSMenuItem::separatorItem(mtm));
+                            }
                             let item = menu.addItemWithTitle_action_keyEquivalent(
                                 &NSString::from_str(&tray_quit_label()),
                                 Some(Sel::register(c"sayknowTrayQuit:")),
@@ -1694,6 +1785,7 @@ pub fn run() {
         .manage(cursor_chat::CursorState::default())
         .manage(skc::SkcState::default())
         .manage(attachments::AttachmentState::default())
+        .manage(remote::RemoteState::default())
         .invoke_handler(tauri::generate_handler![
             oauth_callback::oauth_callback_start,
             oauth_callback::oauth_callback_stop,
@@ -1743,6 +1835,7 @@ pub fn run() {
             quit_app,
             set_tray_tooltip,
             set_tray_quit_label,
+            set_tray_remote_disconnect_label,
             clipboard::get_clipboard_history,
             clipboard::set_clipboard_text,
             clipboard::delete_clipboard_entry,
@@ -1798,12 +1891,35 @@ pub fn run() {
             chat_schedule::chat_schedule_check_lease,
             chat_schedule::chat_schedule_ack,
             chat_schedule::chat_schedule_release,
+            remote::remote_state,
+            remote::remote_update_host_prefs,
+            remote::remote_start_host,
+            remote::remote_stop_host,
+            remote::remote_respond_consent,
+            remote::remote_discover_hosts,
+            remote::remote_connect,
+            remote::remote_disconnect,
+            remote::remote_subscribe,
+            remote::remote_ack,
+            remote::remote_stream_control,
+            remote::remote_select_monitor,
+            remote::remote_set_clipboard_sync,
+            remote::remote_send_input,
+            remote::remote_release_all,
+            remote::remote_permissions_status,
+            remote::remote_request_screen_recording,
+            remote::remote_list_trusted,
+            remote::remote_remove_trusted,
+            remote::windows_ui::remote_open_viewer,
+            remote::windows_ui::remote_open_screen_recording_settings,
+            remote::windows_ui::remote_open_local_network_settings,
         ])
         .setup(|app| {
             eprintln!("[sayknow] setup hook entered");
             // Hide Dock icon — true menu bar utility behavior.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(ActivationPolicy::Accessory);
+            remote::init();
             eprintln!("[sayknow] activation policy set (Accessory)");
             crate::display::restore_disconnected_displays();
 
@@ -1889,11 +2005,14 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let tray_builder = {
                 let quit_menu =
-                    build_tray_quit_menu(app.handle(), TRAY_QUIT_LABEL_DEFAULT)?;
+                    build_tray_quit_menu(app.handle(), TRAY_QUIT_LABEL_DEFAULT, false)?;
                 tray_builder
                     .menu(&quit_menu)
                     .on_menu_event(|app, event| {
-                        if event.id() == TRAY_QUIT_ID {
+                        if event.id() == TRAY_REMOTE_DISCONNECT_ID {
+                            log::info!("tray: remote disconnect chosen from the right-click menu");
+                            crate::remote::kill(app, "tray");
+                        } else if event.id() == TRAY_QUIT_ID {
                             log::info!("tray: quit chosen from the right-click menu");
                             app.exit(0);
                         }
@@ -2050,6 +2169,7 @@ pub fn run() {
             // out. restore_disconnected_displays also runs at next launch
             // because a crash never reaches here.
             if let tauri::RunEvent::ExitRequested { .. } = event {
+                crate::remote::shutdown(app);
                 crate::skc::shutdown(app);
                 crate::mole::shutdown();
                 crate::speed_test::shutdown();
@@ -2068,8 +2188,10 @@ mod window_placement_tests {
     use super::{
         is_offscreen, is_on_other_display, monitor_containing, monitor_for_tray, overlap_area,
         should_hide_after_blur, snap_anchor_x,
-        should_show_quit_menu, tray_anchored_origin, tray_fallback_origin, tray_quit_label, Rect,
-        TRAY_QUIT_LABEL, TRAY_QUIT_LABEL_DEFAULT, TRAY_SECONDARY_ECHO_MS,
+        should_show_quit_menu, tray_anchored_origin, tray_fallback_origin, tray_menu_item_ids,
+        tray_quit_label, tray_remote_disconnect_label, Rect, TRAY_QUIT_ID, TRAY_QUIT_LABEL,
+        TRAY_QUIT_LABEL_DEFAULT, TRAY_REMOTE_DISCONNECT_ID, TRAY_REMOTE_DISCONNECT_LABEL,
+        TRAY_REMOTE_DISCONNECT_LABEL_DEFAULT, TRAY_SECONDARY_ECHO_MS,
     };
 
     #[test]
@@ -2496,6 +2618,41 @@ mod window_placement_tests {
     }
 
     #[test]
+    fn tray_remote_disconnect_dual_path_and_label_invariants() {
+        let source = include_str!("lib.rs").replace("\r\n", "\n");
+        let click_path = source
+            .split_once("fn strip_tray_click_overlay(")
+            .expect("macOS tray path exists")
+            .1
+            .split_once("#[cfg(not(target_os = \"macos\"))]")
+            .expect("macOS tray path ends")
+            .0;
+        assert!(
+            click_path.contains("sayknowTrayDisconnect:"),
+            "macOS tray path must define and bind sayknowTrayDisconnect:"
+        );
+        let set_menu = format!("set{}", "Menu(");
+        assert!(
+            !click_path.contains(&set_menu),
+            "macOS tray disconnect must not attach a menu via setMenu("
+        );
+
+        assert_eq!(tray_menu_item_ids(false), vec![TRAY_QUIT_ID]);
+        assert_eq!(
+            tray_menu_item_ids(true),
+            vec![TRAY_REMOTE_DISCONNECT_ID, TRAY_QUIT_ID]
+        );
+
+        assert_eq!(
+            tray_remote_disconnect_label(),
+            TRAY_REMOTE_DISCONNECT_LABEL_DEFAULT
+        );
+        *TRAY_REMOTE_DISCONNECT_LABEL.lock().unwrap() = "원격 세션 종료".to_string();
+        assert_eq!(tray_remote_disconnect_label(), "원격 세션 종료");
+        TRAY_REMOTE_DISCONNECT_LABEL.lock().unwrap().clear();
+    }
+
+    #[test]
     fn blur_closes_only_the_same_unpinned_unfocused_opening() {
         assert!(should_hide_after_blur(false, false, 100, 100));
         assert!(!should_hide_after_blur(true, false, 100, 100));
@@ -2654,5 +2811,56 @@ mod capability_tests {
             .find(|w| w["label"] == "main")
             .expect("the popover window is declared");
         assert_eq!(main["acceptFirstMouse"], serde_json::Value::Bool(true));
+    }
+
+    /// Option A capability boundary (§3.2.4): default.json remains untouched
+    /// (no remote windows), remote.json grants only minimal window/event
+    /// permissions (no http/updater/process/global-shortcut/clipboard-manager),
+    /// and tauri.conf.json CSP stays free of ws:/wss:.
+    #[test]
+    fn remote_capabilities_and_csp_preserve_minimal_scope() {
+        let default_caps: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json"))
+                .expect("capabilities/default.json is valid JSON");
+        let default_wins: Vec<&str> = default_caps["windows"]
+            .as_array()
+            .expect("default windows list")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(!default_wins.contains(&"remote-viewer"));
+        assert!(!default_wins.contains(&"remote-indicator"));
+
+        let remote_caps: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/remote.json"))
+                .expect("capabilities/remote.json is valid JSON");
+        let remote_wins: Vec<&str> = remote_caps["windows"]
+            .as_array()
+            .expect("remote windows list")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(remote_wins, vec!["remote-viewer", "remote-indicator"]);
+
+        let perms = remote_caps["permissions"]
+            .as_array()
+            .expect("remote permissions list");
+        for p in perms {
+            let id = p.as_str().or_else(|| p["identifier"].as_str()).unwrap_or("");
+            assert!(
+                !id.starts_with("http:")
+                    && !id.starts_with("updater:")
+                    && !id.starts_with("process:")
+                    && !id.starts_with("global-shortcut:")
+                    && !id.starts_with("clipboard-manager:"),
+                "remote.json must not grant elevated plugin permission: {id}"
+            );
+        }
+
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json"))
+                .expect("tauri.conf.json is valid JSON");
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap_or("");
+        assert!(!csp.contains("ws:") && !csp.contains("wss:"), "CSP must not add ws:/wss:");
     }
 }

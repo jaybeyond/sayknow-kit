@@ -35,6 +35,23 @@ fn main() {
         .compile_protos(&["proto/agent.proto"], &["proto"])
         .unwrap_or_else(|e| panic!("failed to generate Cursor protobuf types: {e}"));
 
+    // Remote LAN screen sharing (C2 macOS 11.0 floor): ScreenCaptureKit was
+    // introduced in macOS 12.3, so it MUST be weak-linked so older macOS
+    // releases launch cleanly without dyld missing-framework crashes.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
+    }
+
+    // Remote LAN screen sharing (F1 + A4-3 Windows N/KN launch safety):
+    // Windows N/KN editions omit Media Foundation DLLs. Delay-load mfplat.dll
+    // and mf.dll (and dynamically resolve MF entry points at runtime) so
+    // neither appears in regular load-time imports.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rustc-link-arg=/DELAYLOAD:mfplat.dll");
+        println!("cargo:rustc-link-arg=/DELAYLOAD:mf.dll");
+        println!("cargo:rustc-link-lib=delayimp");
+    }
+
     tauri_build::build()
 }
 

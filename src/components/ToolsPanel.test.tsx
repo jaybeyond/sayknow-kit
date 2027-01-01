@@ -79,6 +79,7 @@ vi.mock("@/i18n", () => ({
       "tools.tabs.display": "Displays",
       "tools.tabs.usage": "Token usage",
       "tools.tabs.mole": "Clean",
+      "tools.tabs.remote": "Remote",
       "tools.refresh": "Refresh",
       "tools.metrics.title": "System status",
       "tools.metrics.cpu": "CPU",
@@ -531,8 +532,19 @@ describe("ToolsPanel system metrics", () => {
     expect(screen.getByRole("tab", { name: "Clean" }).getAttribute("aria-selected")).toBe("true")
     expect(screen.getByRole("region", { name: "Clean" })).toBeTruthy()
     expect(screen.queryByRole("region", { name: "Internet speed" })).toBeNull()
-    // Speed lives in Status now, not in a tab of its own.
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Status", "Displays", "Token usage", "Clean"])
+    // Speed lives in Status now, not in a tab of its own; Remote is the 5th tab.
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Status",
+      "Displays",
+      "Token usage",
+      "Clean",
+      "Remote",
+    ])
+    // 5-tab strip keeps single-line truncation classes so all 5 labels fit at 320px popover width.
+    for (const tabEl of screen.getAllByRole("tab")) {
+      expect(tabEl.className).toContain("truncate")
+      expect(tabEl.className).toContain("min-w-0")
+    }
   })
 })
 

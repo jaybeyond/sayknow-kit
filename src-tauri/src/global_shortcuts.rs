@@ -55,8 +55,39 @@ pub struct ShortcutStatus {
     pub registered: bool,
 }
 
+/// Dynamic emergency kill chord registered ONLY while a LAN remote session is
+/// active (§3.2.5): Ctrl+Opt+Shift+Esc (macOS) / Ctrl+Alt+Shift+Esc (Windows).
+pub const REMOTE_KILL_SHORTCUT_ID: &str = "remote.kill";
+
+pub fn remote_kill_shortcut() -> Shortcut {
+    Shortcut::new(
+        Some(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SHIFT),
+        Code::Escape,
+    )
+}
+
 #[derive(Default)]
 pub struct Status(pub Mutex<Vec<ShortcutStatus>>);
+
+impl Status {
+    /// Upsert or remove a dynamic shortcut status entry (e.g. `remote.kill`)
+    /// without disturbing the startup global shortcut entries.
+    pub fn set_dynamic_status(&self, id: &str, registered: Option<bool>) {
+        let mut list = self.0.lock().unwrap();
+        if let Some(state) = registered {
+            if let Some(entry) = list.iter_mut().find(|e| e.id == id) {
+                entry.registered = state;
+            } else {
+                list.push(ShortcutStatus {
+                    id: id.to_string(),
+                    registered: state,
+                });
+            }
+        } else {
+            list.retain(|e| e.id != id);
+        }
+    }
+}
 
 #[tauri::command]
 pub fn get_global_shortcuts(status: tauri::State<'_, Status>) -> Vec<ShortcutStatus> {
@@ -121,5 +152,25 @@ mod tests {
         assert_eq!(target("global.toggle"), None);
         assert_eq!(target("global.clipboard"), Some("clipboard"));
         assert_eq!(target("global.newMemo"), Some("newMemo"));
+    }
+
+    #[test]
+    fn remote_kill_shortcut_never_collides_and_records_status() {
+        let kill = remote_kill_shortcut();
+        for (_, startup) in bindings() {
+            assert_ne!(kill, startup, "remote kill shortcut must not collide with startup shortcuts");
+        }
+        let st = Status::default();
+        st.set_dynamic_status(REMOTE_KILL_SHORTCUT_ID, Some(false));
+        {
+            let guard = st.0.lock().unwrap();
+            assert_eq!(guard.len(), 1);
+            assert_eq!(guard[0].id, REMOTE_KILL_SHORTCUT_ID);
+            assert!(!guard[0].registered);
+        }
+        st.set_dynamic_status(REMOTE_KILL_SHORTCUT_ID, Some(true));
+        assert!(st.0.lock().unwrap()[0].registered);
+        st.set_dynamic_status(REMOTE_KILL_SHORTCUT_ID, None);
+        assert!(st.0.lock().unwrap().is_empty());
     }
 }

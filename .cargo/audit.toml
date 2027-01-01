@@ -25,4 +25,13 @@ ignore = [
   # resolves to nothing — so no rkyv code is built or linked. The fix is a
   # semver-major 0.8 bump that only rust_decimal can make.
   "RUSTSEC-2026-0235",
+  # zbus 5.15.0 / zvariant 5.11.0: Linux-only D-Bus dependencies pulled in by
+  # notify-rust (tauri-plugin-notification) and tauri-plugin-opener. Neither
+  # crate appears in the macOS (`aarch64-apple-darwin`) or Windows
+  # (`x86_64-pc-windows-msvc`) dependency graphs (`cargo tree --locked --target
+  # <triple> -i zbus` / `-i zvariant` both resolve to nothing), and upgrading
+  # to zbus 5.19.2 pulls syn 3.0 outside the pinned Rust 1.88.0 CI toolchain.
+  "RUSTSEC-2026-0724",
+  "RUSTSEC-2026-0740",
+  "RUSTSEC-2026-0741",
 ]

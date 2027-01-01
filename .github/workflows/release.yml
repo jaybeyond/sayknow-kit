@@ -436,6 +436,11 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "${{ needs.preflight.outputs.version }}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" = "SayKnow Kit"
           test "$(lipo -archs "$app/Contents/MacOS/sayknow")" = arm64
+          # Remote LAN sharing (C2): ScreenCaptureKit MUST be weak-linked and minos MUST remain 11.0.
+          otool -l "$app/Contents/MacOS/sayknow" | awk '/cmd LC_LOAD_WEAK_DYLIB/{f=1} f && /ScreenCaptureKit/{ok=1; exit} /^Load command/{f=0} END{exit !ok}'
+          otool -l "$app/Contents/MacOS/sayknow" | awk '/cmd LC_LOAD_DYLIB/{f=1} f && /ScreenCaptureKit/{bad=1; exit} /^Load command/{f=0} END{exit bad}'
+          vtool -show-build "$app/Contents/MacOS/sayknow" | grep -q 'minos 11\.0'
+          test -n "$(plutil -extract NSLocalNetworkUsageDescription raw "$app/Contents/Info.plist")"
           # Without both of these macOS refuses a command that controls another app, without asking.
           test -n "$(/usr/libexec/PlistBuddy -c 'Print :NSAppleEventsUsageDescription' "$app/Contents/Info.plist")"
           codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/entitlements.plist"
@@ -463,10 +468,29 @@ jobs:
           test -n "${ImageVersion:-}"
           RUNNER_IMAGE="${ImageOS}-${ImageVersion}" OS_BUILD="$os_build" node -e 'const fs=require("fs"); fs.writeFileSync(process.env.RUNNER_TEMP + "/sayknow-smoke-macos.json", JSON.stringify({format:"dmg",runner:process.env.RUNNER_IMAGE,os_build:process.env.OS_BUILD,installed:true,launched:true,uninstalled:true}))'
 
-      - name: Verify final Windows installers are unsigned
+      - name: Verify final Windows installers are unsigned and F1 import gate passes
         if: matrix.target == 'x86_64-pc-windows-msvc'
         shell: pwsh
         run: |
+          $exe = "src-tauri/target/release/sayknow.exe"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          $dumpbin = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found on runner" }
+          $out = & $dumpbin.FullName /imports $exe
+          if ($LASTEXITCODE -ne 0) { throw "dumpbin /imports failed" }
+          $inRegular = $false
+          $regularDlls = @()
+          foreach ($line in $out) {
+            if ($line -match 'Section contains the following imports:') { $inRegular = $true; continue }
+            if ($inRegular -and ($line -match 'delay load imports' -or $line -match '^\s*Summary\s*$')) { $inRegular = $false; break }
+            if ($inRegular -and $line -match '^\s*([A-Za-z0-9._-]+\.dll)\s*$') { $regularDlls += $Matches[1].ToLowerInvariant() }
+          }
+          if ($regularDlls.Count -eq 0) {
+            throw "dumpbin /imports parsed zero regular DLL imports from $exe — check dumpbin output format"
+          }
+          if ($regularDlls -contains 'mfplat.dll' -or $regularDlls -contains 'mf.dll') {
+            throw "F1 VIOLATION: regular load-time import of MFPlat.DLL or MF.DLL found in $exe"
+          }
           $installers = @(
             Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe",
                          "src-tauri/target/release/bundle/msi/*.msi"

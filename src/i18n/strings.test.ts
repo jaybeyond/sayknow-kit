@@ -495,3 +495,111 @@ describe("Mac cleanup translations", () => {
     }
   })
 })
+
+const REQUIRED_REMOTE_KEYS = [
+  "tools.tabs.remote",
+  "tray.remoteDisconnect",
+  "remote.clipboardSync",
+  "remote.clipboard.tooLarge",
+  "remote.trusted.title",
+  "remote.trusted.badge",
+  "remote.trusted.remember",
+  "remote.trusted.remove",
+  "remote.trusted.empty",
+  "remote.autoApprove",
+  "remote.autoApprove.connected",
+  "remote.error.sessionBusy",
+  "remote.error.wrongPin",
+  "remote.error.rateLimited",
+  "remote.error.handshakeTimeout",
+  "remote.error.sessionEnded",
+  "remote.error.screenRecordingDenied",
+  "remote.error.captureUnsupported",
+  "remote.error.captureFailed",
+  "remote.shortcut.unavailable",
+  "remote.perm.openSettings",
+  "remote.perm.screenRecording.title",
+  "remote.perm.screenRecording.body",
+  "remote.perm.screenRecording.grant",
+  "remote.perm.localNetwork.title",
+  "remote.perm.localNetwork.body",
+  "remote.perm.localNetwork.retry",
+  "remote.host.title",
+  "remote.host.toggle",
+  "remote.host.hint",
+  "remote.host.pin",
+  "remote.host.address",
+  "remote.host.requiresOs",
+  "remote.host.requiresMfp",
+  "remote.connect.title",
+  "remote.connect.scan",
+  "remote.connect.scanning",
+  "remote.connect.noneFound",
+  "remote.connect.action",
+  "remote.connect.pinPlaceholder",
+  "remote.connect.manual",
+  "remote.consent.title",
+  "remote.consent.body",
+  "remote.consent.deny",
+  "remote.consent.viewOnly",
+  "remote.consent.allowControl",
+  "remote.session.active",
+  "remote.mode.view",
+  "remote.mode.control",
+  "remote.disconnect",
+  "remote.copy",
+  "remote.copied",
+  "remote.viewer.title",
+  "remote.viewer.monitor",
+  "remote.viewer.hanEng",
+  "remote.viewer.specialKeys",
+  "remote.viewer.stats",
+  "remote.viewer.fullscreen",
+  "remote.viewer.canvas",
+  "remote.viewer.unsupportedCodec",
+  "remote.viewer.disconnected",
+  "remote.viewer.close",
+] as const
+
+const DROPPED_REMOTE_KEYS = [
+  "remote.consent.clipOut",
+  "remote.consent.clipIn",
+  "remote.viewer.sendClipboard",
+  "remote.viewer.acceptClipboard",
+  "remote.viewer.waitingHost",
+  "remote.unverified",
+  "remote.lockout.dos",
+] as const
+
+describe("LAN remote sharing translations", () => {
+  it("has all required keys, exact tokens, and short tab labels in all eight locales", () => {
+    const expectedTabLabels: Record<(typeof UI_LOCALES)[number], string> = {
+      ko: "원격",
+      en: "Remote",
+      ja: "リモート",
+      zh: "远程",
+      es: "Remoto",
+      fr: "Distant",
+      de: "Fern",
+      vi: "Từ xa",
+    }
+    for (const locale of UI_LOCALES) {
+      const strings = UI_STRINGS[locale]
+      expect(strings["tools.tabs.remote"], locale).toBe(expectedTabLabels[locale])
+      for (const key of REQUIRED_REMOTE_KEYS) {
+        const value = strings[key]
+        expect(value?.trim(), `${locale}:${key}`).toBeTruthy()
+        if (locale !== "ko") {
+          expect(value, `${locale}:${key}`).not.toMatch(/[가-힣]/)
+        }
+      }
+      for (const dropped of DROPPED_REMOTE_KEYS) {
+        expect(strings[dropped], `${locale}:${dropped}`).toBeUndefined()
+      }
+      expect(strings["remote.autoApprove.connected"], locale).toContain("{name}")
+      expect(strings["remote.consent.body"], locale).toContain("{name}")
+      expect(strings["remote.host.address"], locale).toContain("{address}")
+      expect(strings["remote.host.requiresOs"], locale).toContain("{version}")
+    }
+  })
+})

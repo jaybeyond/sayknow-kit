@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { QuickMenu } from "./QuickMenu"
+import { RemoteHostBridge } from "./RemoteHostBridge"
 import type { HistoryEntry } from "@/lib/history"
 import { TranslatePanel, type TranslateInjection } from "./TranslatePanel"
 // Only the translate tab is on screen when the popover opens, so the other
@@ -432,10 +433,15 @@ export function TabbedPanel(props: Props) {
               onComposeHandled={() => setComposeRequest(null)}
             />
           ) : tab === "tools" ? (
-            <ToolsPanel settings={props.settings} active={popoverVisible && tab === "tools"} />
+            <ToolsPanel
+              settings={props.settings}
+              update={props.update}
+              active={popoverVisible && tab === "tools"}
+            />
           ) : null}
         </Suspense>
       </div>
+      <RemoteHostBridge settings={props.settings} update={props.update} />
     </div>
   )
 }

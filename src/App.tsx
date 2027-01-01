@@ -16,6 +16,16 @@ const SettingsWindow = lazy(() =>
     default: m.SettingsWindow,
   })),
 )
+const RemoteViewerWindow = lazy(() =>
+  import("./components/RemoteViewerWindow").then((m) => ({
+    default: m.RemoteViewerWindow,
+  })),
+)
+const RemoteIndicator = lazy(() =>
+  import("./components/RemoteIndicator").then((m) => ({
+    default: m.RemoteIndicator,
+  })),
+)
 import { isMaterialOnly, isTauri } from "./lib/runtime"
 import { monitorConfig } from "./lib/system-monitor"
 
@@ -38,13 +48,16 @@ function useSurfaceStyle({
   return materialOnly
 }
 
-function isSettingsWindow(): boolean {
-  if (typeof window === "undefined") return false
-  return new URLSearchParams(window.location.search).get("window") === "settings"
+function windowKind(): string | null {
+  if (typeof window === "undefined") return null
+  return new URLSearchParams(window.location.search).get("window")
 }
 
 function App() {
-  if (isSettingsWindow()) return <SettingsRoot />
+  const kind = windowKind()
+  if (kind === "settings") return <SettingsRoot />
+  if (kind === "remote-viewer") return <RemoteViewerRoot />
+  if (kind === "remote-indicator") return <RemoteIndicatorRoot />
   return <MainRoot />
 }
 
@@ -74,6 +87,10 @@ function MainRoot() {
     const quit = t("tray.quit")
     if (quit) {
       void invoke("set_tray_quit_label", { label: quit }).catch(() => {})
+    }
+    const remoteDisconnect = t("tray.remoteDisconnect")
+    if (remoteDisconnect) {
+      void invoke("set_tray_remote_disconnect_label", { label: remoteDisconnect }).catch(() => {})
     }
   }, [t, loaded])
 
@@ -207,6 +224,37 @@ function SettingsRoot() {
         credentialError={credentialError}
         refreshOAuth={refreshOAuth}
       />
+    </Suspense>
+  )
+}
+
+function RemoteViewerRoot() {
+  const { settings, update } = useSettings()
+  useTheme()
+  useSurfaceStyle(settings)
+  useDocumentLang(settings.uiLocale)
+
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-svh items-center justify-center bg-neutral-950">
+          <Loader2 className="h-4 w-4 animate-spin text-neutral-400" />
+        </div>
+      }
+    >
+      <RemoteViewerWindow settings={settings} update={update} />
+    </Suspense>
+  )
+}
+
+function RemoteIndicatorRoot() {
+  const { settings } = useSettings()
+  useTheme()
+  useDocumentLang(settings.uiLocale)
+
+  return (
+    <Suspense fallback={null}>
+      <RemoteIndicator settings={settings} />
     </Suspense>
   )
 }
