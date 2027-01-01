@@ -1,14 +1,18 @@
 //! Remote viewer & indicator window management, OS settings launchers, and
 //! viewer-local accelerator suppression (§3.2.4, §3.2.5, §3.4).
 
+#[cfg(target_os = "macos")]
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+#[cfg(target_os = "macos")]
+use tauri::Emitter;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 use uuid::Uuid;
 
 pub const VIEWER_WINDOW_LABEL: &str = "remote-viewer";
 pub const INDICATOR_WINDOW_LABEL: &str = "remote-indicator";
 
+#[cfg(target_os = "macos")]
 #[derive(Debug, Clone, Serialize)]
 struct ViewerKeyPayload {
     code: &'static str,
